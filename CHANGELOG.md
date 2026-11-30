@@ -3,6 +3,13 @@
 All notable user-visible changes are recorded here. This project uses semantic versions for Core; Plugin, Bootstrap, and Scout keep
 their own component versions in `COMPATIBILITY.md`.
 
+## 0.7.7 (2026-12-01)
+
+- **Release, deploy, and RC workflow hardening**: close post-`v0.7.6` peer-review findings across `scripts/deploy_multihost.py`, `scripts/publish_release.py`, `scripts/sync_release_versions.py`, `scripts/verify_release_sandbox.py`, and `.github/workflows/release-candidate.yml`, including strict sandbox command-execution matching, Pi user-scope pinning, Claude rollback readback, Antigravity state-hash guards, sync unlink rollback, and pinned RC commit resolution (PR #102, #103).
+- **Scout audit receipt vs. composed narrative separation**: align `skills/global-owner-scout/SKILL.md` with `docs/specs/interface.md` so Scout's frozen audit receipt stays separate from human-facing narrative presentation when composed with visual or media capabilities (PR #104).
+- **CI and build-system dependency alignment**: update pinned GitHub Actions (`actions/setup-python` 7.1.0, `actions/upload-artifact` 7.0.2, `actions/download-artifact` 8.0.2, and synchronized `github/codeql-action/init` + `analyze` 4.39.4) and `setuptools==84.2.1` in `pyproject.toml`.
+- Components: Core 0.7.7, Plugin 1.12.7, Bootstrap 2.6.4, and Scout 5.20.4; active Project v7/v8, Review Pack v8/v9, and Delivery v2 wire contracts and Freeze Gate natural-use rows remain unchanged.
+
 ## 0.7.6 (2026-11-24)
 
 - **Tiered CI gate, PR concurrency & release-candidate workflow**: add PR-only `concurrency` (`cancel-in-progress` on `pull_request`), converge `portable-global-instructions.yml` to a 5-boundary PR contract matrix (`windows` 3.12/3.13, `macos` 3.13, `ubuntu` 3.11/3.13) + 2 cross-OS wheel smoke jobs + `core-gate` (`if: always()`) + fast `push: main` Ubuntu release smoke (with Ruleset `main-governance` converged from 24 jobs to `core-gate` + CodeQL `analyze`), and move the full 3x3 matrix and on-demand hosted `performance-observation` to `.github/workflows/release-candidate.yml` (`workflow_dispatch`).

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify exact Global Owner Scout 5.20.3 renderer or artifact Markdown bytes."""
+"""Verify exact Global Owner Scout 5.20.4 renderer or artifact Markdown bytes."""
 
 from __future__ import annotations
 
