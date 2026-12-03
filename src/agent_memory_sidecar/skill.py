@@ -372,69 +372,47 @@ North star: `discover -> authorize -> deploy -> later-task behavior -> revoke`.
 
 ## Installed command entry
 
-Resolve `<skill-dir>` from the actual loaded path of this SKILL.md and `<python>` from an available
-Python 3.11+ interpreter on this host. Use command lookup and check its version first; do not guess a system path.
-Replace both placeholders with observed absolute paths in every command below. Execute from the current
-primary project directory and preserve its active CODEX_HOME. In PowerShell, prefix each quoted interpreter
-command with the call operator `&`; POSIX shells execute the quoted path directly. The installed script includes the Core;
-do not depend on a global console command, pip installation, source checkout or PYTHONPATH injection.
-Keep `-B` so running the Skill does not change its installed content. This entry uses the existing Store,
-authorization and Owner contracts; it does not grant permission to modify a real Owner during testing.
-Only rule, proposal and doctor operations are available here. Installation and instruction synchronization
-remain with the verified Bootstrap; do not run setup from this installed projection.
+Resolve `<skill-dir>` from the actual loaded path of this SKILL.md and `<python>` from an observed Python 3.11+ interpreter on this host (check version first; do not guess paths). Execute from the current primary project directory preserving `CODEX_HOME` (PowerShell: prefix quoted path with `&`). Always keep `-B` so running the Skill does not mutate its installed tree. Do not depend on global console commands, pip, source checkouts, or `PYTHONPATH`. Only rule, proposal, and doctor operations run here; installation and multi-host instruction sync belong to the verified Bootstrap.
 
 ## Task boundary and visibility
 
-Finish the current task before any Agent Memory process commentary. The description above is the single admission rule; if it does not apply, remain completely silent and do not create a proposal.
+Finish the current task before any Agent Memory process commentary. The description above is the single admission rule; if it does not apply, stay completely silent.
 
-Once this Skill is invoked, or the Agent tells the user that Agent Memory will be, is being, or was used, the final reply must end with exactly one real terminal artifact from **Terminal outcomes**. Commentary, capability delivery, a command starting, or a future-tense promise is never a result. If the host requires announcing implicit Skill use, announce it only after the current task is complete, then immediately continue through classification and zero or one mutation; the announcement never replaces the final artifact.
-
-Never expose event refs, tokens, internal commands, raw JSON, or diagnostic labels to the user.
+Once this Skill is invoked, or the Agent tells the user that Agent Memory will be, is being, or was used, the final reply must end with exactly one real terminal artifact from **Terminal outcomes**. Commentary, capability delivery, a command starting, or a future-tense promise is never a result. Never expose event refs, tokens, internal commands, raw JSON, or diagnostic labels to the user.
 
 ## Admission
 
-Mechanism development and its design corrections belong to project authority. Approval to improve or test the mechanism, or agreement with a candidate's value, does not authorize a formal Owner update. During engineering validation, exercise writes and revocation against isolated Owner, Store and test-event fixtures. If the user defers real use or acceptance, stop at technical delivery and do not reuse an earlier candidate confirmation to continue deployment. A test result neither grants production permission nor proves user acceptance.
+Mechanism development, engineering validation, or agreement on candidate value does not authorize formal Owner mutation; validate writes/revocation against isolated fixtures only.
 
-Distinguish a future collaboration preference from an instruction for this output only. A concrete future preference can qualify for a proposal without the word "remember"; it does not itself authorize deployment. Finish the ordinary task, inspect current coverage, then preview and create at most one proposal. Do not ask the user to repeat the preference as a remember command before showing that proposal.
+Distinguish a future collaboration preference from a one-off instruction. A concrete future preference can qualify for at most one proposal after the ordinary task completes, without asking the user to repeat it as a remember command. Requests to view, edit, or revoke existing rules and replies to a pending proposal are operations, not new candidates: resolve natural-language revocation against actual rules (unambiguous request authorizes that scoped removal once; ambiguous targets stay unresolved). Confirm a pending proposal with the same rule content and current reply event; never replace confirmation with direct deployment. Read back the actual target after mutation.
 
-Requests to view, edit or revoke existing rules and replies to the current proposal are operations, not new candidates. Read current state and use the matching explicit or proposal command below. Resolve a natural-language revocation against the actual rules; an unambiguous request authorizes that scoped removal once, without another confirmation or a new proposal. Ambiguous targets remain unresolved. Confirm a pending proposal with the same rule content and the current reply's event; never replace confirmation with direct deployment. After mutation, read the actual target before reporting success.
+Before classifying any candidate (including `already_covered`), run `agent-memory rule list` (pass `--target global_agents|project_agents` when target is known) and reread any project authority already required for the task (do not scan the whole project). Classify once:
 
-Before classifying an eligible candidate, including `already_covered`, inspect the actual rules with `agent-memory rule list`; when the target is already known, use `--target global_agents|project_agents` so an unrelated target cannot block the Fresh read. Reread any actual authority used to claim coverage; earlier conversation text or a previous file read does not prove its current contents. Compare only with the current instruction chain and project-authority documents already required for the task. Do not scan the whole project.
+- `no_candidate`: no evidenced reusable behavior. No token, no write.
+- `already_covered`: enforced by an actual rule or loaded project authority. No token, no write.
+- `add`: genuinely independent collaboration behavior.
+- `replace`: corrects one existing rule (`--supersedes <rule-id>`).
+- `consolidate`: replaces multiple overlapping rules (repeated `--supersedes <rule-id>` + exact before/after).
+- `route_to_owner`: project facts, design, status, or procedures belong to their formal project Owner or Skill, not the managed block.
 
-Classify the candidate once:
-
-- `no_candidate`: an explicit audit found no evidenced reusable behavior. Do not create a token or write a file.
-- `already_covered`: the behavior is already enforced by an actual rule or loaded project authority. Do not create a token or write a file.
-- `add`: a genuinely independent collaboration behavior.
-- `replace`: a correction to one existing rule; bind that rule with one `--supersedes`.
-- `consolidate`: one rule replaces multiple overlapping rules; bind every affected rule with repeated `--supersedes` and show one exact before/after card.
-- `route_to_owner`: project facts, design, status, safety boundaries, or current plans belong to their project owner, not the managed block.
-
-If the relation is uncertain, show a clarification draft only. Never create a token for `no_candidate`, `already_covered`, or `route_to_owner`, and never delete or consolidate rules without explicit authorization. Because invoking the Skill makes the mechanism user-visible, every classification must use its matching terminal outcome; do not silently exit after `rule list`.
+Uncertain relations produce a clarification draft only (never `待确认`, no token); once invoked, do not silently exit after `rule list`.
 
 ## Capacity preflight and formal Owner delivery
 
-Owner placement follows the content's authority, not spare bytes. An independent must-apply behavior belongs in `AGENTS.md`; project facts, specifications and detailed procedures belong in their existing formal Owner or Skill. Capacity alone never justifies moving mandatory behavior to optional memory or appending it outside the managed block.
+Owner placement follows content authority, not spare bytes. Mandatory independent behavior belongs in `AGENTS.md`; project facts and procedures belong in their formal Owner or Skill.
 
-1. Resolve the actual target from `rule list` and the current binding. For global changes, verify canonical/local parity and preview the effective host `AGENTS.md` target so override checks use the same context as deployment. The canonical source checkout is the publication Owner, not the host override context; an arbitrary `--target-file` is not proof of binding or authorization.
-2. Before creating or confirming a proposal or performing an explicit deploy, run `agent-memory rule preview --target-file <observed-owner> --from-json '<same-json>' [--supersedes <rule-id>]...`. For a selected bundle, use `agent-memory rule preview-bundle --target-file <observed-owner> --from-json '<same-bundle-json>'` with the exact selection. Both entries are read-only: no Store, token, approval consumption or file mutation.
-3. Read both `capacity.rules` and `capacity.managed_block`; a blocked result is not deployable. Rule bytes use normalized UTF-8 LF; block bytes use the target's physical LF/CRLF, including markers, headings and separators. The 1,024/8,192-byte budgets are revisitable engineering limits, not host document limits or proven optimal values.
-4. For consolidation or routing, map every old obligation, trigger and exception to its exact retained rule or Owner section. Preserve independently applicable requirements and all exceptions; shorter wording and a passing byte count do not prove semantic equivalence. Do not split rules, drop boundaries or force an unrelated Owner just to fit. If the necessary set still exceeds budget, report it undeployed and propose an explicit budget/design review.
-5. `route_to_owner` is only a placement decision. Complete authorized ordinary project edits in the formal Owner and read back its exact path/section. For mandatory behavior, also deploy or verify an applicable, unshadowed `AGENTS.md` trigger that requires reading that Owner before acting. A link without a mandatory trigger is insufficient. Reuse existing authorization within its scope; ask only if the new content, superseded set, Owner scope or operation materially exceeds it. Owner routing does not create a second memory-governance service.
-6. After authorized deployment, read back the actual instruction target and routed Owner, checking the obligation map, untouched rules and outside bytes. Report routing proposed, Owner content landed, mandatory entry deployed, and later adoption separately. For facts or specifications without mandatory behavior, Owner read-back completes content delivery without claiming a deployed rule. Preview is not deployment, publication, model adoption or continuity; the mutating command replans under its existing authorization and lock checks.
+1. Resolve target from `rule list` and current binding. For global changes, check canonical/local parity and preview the effective host `AGENTS.md` target (not the canonical checkout or an arbitrary `--target-file`).
+2. Before creating/confirming a proposal or explicit deploy, run read-only `agent-memory rule preview --target-file <observed-owner> --from-json '<same-json>' [--supersedes <rule-id>]...` (or `agent-memory rule preview-bundle --target-file <observed-owner> --from-json '<same-bundle-json>'` for Scout bundles).
+3. Inspect both `capacity.rules` (1 KiB) and `capacity.managed_block` (8 KiB); a blocked result is not deployable.
+4. For consolidation or routing, map every old obligation, trigger and exception to its retained rule or Owner section; never drop boundaries just to fit. If the necessary set still exceeds budget, report it undeployed and propose a budget/design review.
+5. For `route_to_owner`, land authorized project edits in the formal Owner and read it back; if mandatory behavior requires reading that Owner, also deploy/verify an unshadowed `AGENTS.md` trigger. A link without a mandatory trigger is insufficient.
+6. After authorized deployment, read back the actual target (and routed Owner if any), reporting routing proposed, Owner content landed, mandatory entry deployed, and later adoption separately.
 
-Never substitute optional Memories, a local note, a summary, a saved draft, or a direct AGENTS.md edit for formal behavior-rule deployment. Use the Core commands below for these rules; `route_to_owner` is not a fallback for a missing event or failed command. If the current host event is unavailable, leave rule storage unchanged and report that the actual user entry remains unverified; do not reconstruct an event or approval from logs or Store rows. If any Owner or note was nevertheless changed, report that exact mutation instead of using an unchanged-state receipt. Do not change live Owners or installations during mechanism engineering validation.
+Never substitute optional Memories, local notes, summaries, drafts, or direct `AGENTS.md` edits for formal rule deployment. If the host event is unavailable, leave storage unchanged and report it unverified.
 
 ## Proposal
 
-Build exactly these seven fields: `trigger`, `action`, `skip_boundary`, `scope`, `why`, `evidence`, `instruction_target`.
-
-- Default to `scope=project` and `instruction_target=project_agents`.
-- Use `global/global_agents` only after explicit cross-project authorization.
-- Do not persist prompt text, response text, `why`, or `evidence`.
-- If any field needs inference, show a clarification draft only. It is not `待确认`.
-
-Use one standalone command in the current primary project directory:
+Seven exact fields: `trigger`, `action`, `skip_boundary`, `scope`, `why`, `evidence`, `instruction_target` (default `scope=project`, `instruction_target=project_agents`; `global/global_agents` requires explicit cross-project authorization; never persist prompt/response text, `why`, or `evidence`). Run in the current primary project directory:
 
 - Create: `agent-memory proposal create --source-event user_prompt:<event-id> --from-json '<json>' [--supersedes <rule-id>]...`
 - Replace: `agent-memory proposal replace --source-event user_prompt:<event-id> --from-json '<json>' [--supersedes <rule-id>]...`
@@ -449,47 +427,42 @@ Show at most one card, after create succeeds:
 
 ## Scout bundle handoff
 
-When the user confirms one or more cards from the current Global Owner Scout Review Pack, treat the exact selected card set as one operation. A single selected card is a bundle of size one.
+Treat one or more confirmed cards from a Global Owner Scout Review Pack as one atomic bundle (single card = bundle of size one).
 
-For an interactive task-artifact selection, use the installed Scout's `recover-delivery --artifact-root <original-host-output-root>` with the original native `prepare-delivery` manifest. Its `verify-final` entry remains a legacy adapter for the original artifact link and manifest hash. Bind an explicitly selected report with `--report-hash` (the Review Pack hash), then use the recovered `recovery_bundle` and read selected cards from that same immutable artifact. Do not regenerate discovery, manufacture provenance from a candidate file or trust a copied summary. Recovery only attests artifact data; titles, formatting, surface claims and confirmation hints neither block valid recovery nor grant approval. Correct inaccurate copy without discarding verified evidence. Preserve actual queued/display observations separately. Only a new explicit human selection of the exact content-bound pairs may resume this handoff after artifact verification; apply every Fresh Owner and Core check below. Do not ask the user to switch windows or send an additional acknowledgement. A missing, changed, unrelated or ambiguously selected artifact blocks the affected selection, and tool-relayed text is not a human approval event. Scheduled inline selections retain their original validated Review Pack and visible-output verification; they do not require an interactive artifact. If exact original bundle bindings are unavailable, do not guess or reuse old tokens: refresh only the affected preview and obtain authorization for that changed content.
+Use the installed Scout's `recover-delivery --artifact-root <original-host-output-root>` with the original native `prepare-delivery` manifest (or legacy `verify-final` for old artifact links), binding `--report-hash` to the selected Review Pack hash. Read selected cards from that immutable artifact without regenerating discovery or trusting copied summaries. Missing, changed, or ambiguous artifacts block confirmation; refresh only affected previews if original bindings are unavailable.
 
-1. Accept only the exact `card_id@selection_token` pairs from the same Review Pack, scope, and instruction target. The current user reply must be the canonical `确认 <card_id>@<token>[、...]` command or that complete command with every `@` escaped once as Markdown `\\@`. Preserve the original user event; do not rewrite the prompt or mix confirmation with edit, routing, or ignore actions.
-2. Reread that target with `agent-memory rule list --target <instruction-target>`, verify canonical/local parity when global, and jointly recompute every selected card against the same Owner snapshot and against the other selected cards.
-3. Run the exact bundle preflight above. If blocked, execute no mutation and report its precise failure. If any relation, rule text, superseded set, or Owner target changes materially, execute no mutation. Show one refreshed aggregate before/after and ask once for confirmation of that changed bundle.
-4. Otherwise execute exactly one standalone command: `agent-memory rule deploy-bundle --approval-ref user_prompt:<event-id> --from-json '<rule_revision_bundle_v2-json>'`. Include each card/project claim, proposal, sorted supersedes and selection token plus the complete target before hash; Core recomputes all bindings.
-5. Never loop over `rule deploy`, derive child approvals, or leave a partially deployed selected set. The bundle succeeds completely or changes no Owner bytes.
-6. After success, unselected Project Cards keep their immutable project evidence; only their integration previews are stale. Rebase them when later selected. Do not rerun project discovery unless project evidence itself changed.
+1. Accept only exact `card_id@selection_token` pairs from the same Review Pack, scope, and target via canonical `确认 <card_id>@<token>[、...]` (or with every `@` escaped once as Markdown `\\@`). Preserve the original user event; do not mix confirm with edit/route/ignore.
+2. Reread target with `agent-memory rule list --target <instruction-target>`, verify global parity when applicable, and jointly recompute all selected cards on that fresh snapshot.
+3. Run `rule preview-bundle`. If blocked, execute no write. If relations, text, supersedes, or target changed materially, show one refreshed aggregate before/after and ask once.
+4. Otherwise execute one command: `agent-memory rule deploy-bundle --approval-ref user_prompt:<event-id> --from-json '<rule_revision_bundle_v2-json>'`. The bundle succeeds completely or changes no Owner bytes; never loop `rule deploy`.
+5. Unselected Project Cards keep immutable project evidence and only rebase integration previews if later selected.
 
 ## Explicit operations
 
-- Deploy: `agent-memory rule deploy --approval-ref user_prompt:<event-id> --from-json '<json>'`
-- Deploy selected Scout cards atomically: `agent-memory rule deploy-bundle --approval-ref user_prompt:<event-id> --from-json '<rule_revision_bundle_v2-json>'`
-- Edit: add one `--supersedes <rule-id>` to deploy.
-- Consolidate: repeat `--supersedes <rule-id>` for every replaced rule.
+- Deploy: `agent-memory rule deploy --approval-ref user_prompt:<event-id> --from-json '<json>'` (add `--supersedes <rule-id>` for edit; repeat for consolidate)
+- Deploy Scout bundle: `agent-memory rule deploy-bundle --approval-ref user_prompt:<event-id> --from-json '<rule_revision_bundle_v2-json>'`
 - View: `agent-memory rule list`
 - Revoke: `agent-memory rule revoke <rule-id> --approval-ref user_prompt:<event-id>`
 
-An unambiguous explicit remember utterance is the one authorization; do not ask twice. Echo the final `When / Do / Skip / scope`, preflight and deploy within that authorization, and use the deployed terminal outcome only after the actual target is parsed and unshadowed. A proposal confirmation follows the same success outcome. For global results, complete the ordinary private-Git commit/push workflow when `publication_required=true`; local effect and cross-device publication are separate evidence.
+An unambiguous explicit remember utterance is the one authorization; do not ask twice. Echo final `When / Do / Skip / scope` on explicit deploy (for an unchanged pending proposal confirmation, the card already displayed those fields), preflight, deploy, and read back. For global writes with `publication_required=true`, complete private-Git commit/push and report local effect vs. cross-device publication separately.
 
-On failure, preserve the completed task result and state only `未保存`, `未部署`, or `未证明` as supported. Exception: `instruction_cleanup_required` with `operation_committed=true` means the mutation and approval consumption completed. Read actual targets with `rule list`, report their actual state plus pending transaction cleanup, and never retry the consumed approval or claim unchanged/undeployed. A current task may retain already-loaded instructions after revoke; verify a new task before claiming continuity.
+On failure, preserve the task result and state only supported `未保存` / `未部署` / `未证明`. Exception: `instruction_cleanup_required` with `operation_committed=true` means the write committed; read actual targets via `rule list`, report real state plus pending cleanup, and never retry the consumed approval.
 
 ## Terminal outcomes
 
-The terminal artifact is the last user-facing Agent Memory block in the final reply. Keep ordinary work completely silent. When a visible flow runs, use one concise plain-Chinese outcome below (replace only braced user-readable summaries; never leak internal tokens, hashes, or raw JSON):
+Place one concise plain-Chinese outcome as the last Agent Memory block (never leak tokens, hashes, or raw JSON):
 
 - Explicit audit with no candidate: `本次核查未发现需要沉淀的新规则，未创建建议，现有规则未变更。`
 - Covered by actual authority: `该要求已被当前规则覆盖，未创建建议，现有规则未变更。`
-- Routing proposed but not implemented: `该内容更适合留在{正式 owner}，未新增长期行为规则，现有规则未变更。`
-- Owner content landed, mandatory entry still missing or failed: `交付未完成：已写入{正式 owner}，但必需的行为入口尚未部署。`
-- Owner content landed with no mandatory behavior required: `已写入{正式 owner}，无需新增行为规则。`
-- Proposal created: show the confirmation card above (its final line explicitly states `当前尚未写入，现有规则未变更。`).
-- Explicit deploy or proposal confirmation succeeded: after echoing `When / Do / Skip / scope`, `已写入{范围}规则，当前生效中（后续新任务采用待观察；随时可说“查看/撤销规则”）。`
-- Atomic Scout bundle succeeded: after echoing every selected `When / Do / Skip / scope`, `已整包写入 {数量} 条{范围}规则，当前生效中（后续新任务采用待观察）。`
+- Routing proposed only: `该内容更适合留在{正式 owner}，未新增长期行为规则，现有规则未变更。`
+- Owner landed, mandatory entry missing/failed: `交付未完成：已写入{正式 owner}，但必需的行为入口尚未部署。`
+- Owner landed, no mandatory rule needed: `已写入{正式 owner}，无需新增行为规则。`
+- Proposal created: show the confirmation card above (`当前尚未写入，现有规则未变更。`).
+- Explicit deploy or proposal confirmation succeeded: `已写入{范围}规则，当前生效中（后续新任务采用待观察；随时可说“查看/撤销规则”）。`
+- Atomic Scout bundle succeeded: after summarizing selected scopes, `已整包写入 {数量} 条{范围}规则，当前生效中（后续新任务采用待观察）。`
 - Revoke succeeded: `已从{范围}规则撤销（当前会话可能仍保留先前已加载的指令，新任务起生效）。`
 - Clarification required: after the draft, `需要确认：{待澄清内容}。当前未创建建议，现有规则未变更。`
-- Proposal or classification failed: `未保存：{已证明事实}，现有规则未变更。`
-- Deploy, edit, consolidate, or revoke failed: `未部署：{已证明事实}，现有规则未变更。`
-- Committed mutation with incomplete cleanup: `规则操作已提交，但事务清理待完成；当前目标状态：{实际 target 读回状态，无法读回则未证明}。` This takes precedence over the generic failure receipt.
-
-For routed mandatory behavior, use the deployed outcome only after both Owner content and the mandatory entry are verified. A no-op outcome proves only that the Agent surfaced a classification; it does not prove persistence, adoption, continuity, or product effect.
+- Proposal/classification failed: `未保存：{已证明事实}，现有规则未变更。`
+- Deploy/edit/consolidate/revoke failed: `未部署：{已证明事实}，现有规则未变更。`
+- Committed with incomplete cleanup: `规则操作已提交，但事务清理待完成；当前目标状态：{实际 target 读回状态，无法读回则未证明}。`
 """

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate Global Owner Scout 5.20.4 project results and Review Packs."""
+"""Validate Global Owner Scout 5.21.0 project results and Review Packs."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ if _SCRIPT_DIR not in sys.path:
 from utf8_stdio import configure_utf8_stdio
 
 
-SKILL_VERSION = "5.20.4"
+SKILL_VERSION = "5.21.0"
 PROJECT_CONTRACT = "global_owner_scout_project_v7"
 NATIVE_PROJECT_CONTRACT = "global_owner_scout_project_v8"
 MAP_PROJECT_CONTRACT = "global_owner_scout_project_v6"
@@ -32,9 +32,6 @@ MAP_REVIEW_PACK_CONTRACT = "global_owner_scout_review_pack_v7"
 LEGACY_PROJECT_CONTRACT = "global_owner_scout_project_v5"
 LEGACY_REVIEW_PACK_CONTRACT = "global_owner_scout_review_pack_v6"
 DISPLAY_LOCALE = "zh-CN"
-PILOT_MODEL = "gpt-5.6-sol"
-PILOT_REASONING = "medium"
-PILOT_POLICY_DATE = "2026-08-06"
 PILOT_TASK_INDEX_LIMIT = 50
 
 STATUSES = {"ok", "degraded", "no_material_delta", "failed", "output_budget_exceeded", "view_ready"}
@@ -296,7 +293,7 @@ def validate_privacy_surface(value: Any) -> None:
             require(marker not in text, f"{path} contains raw transcript or internal diagnostic material")
 
 
-def validate_model_observation(value: Any, path: str, *, window_kind: str) -> None:
+def validate_model_observation(value: Any, path: str, *, window_kind: str = "manual_30d") -> None:
     obj = require_object(value, path)
     require_exact_keys(
         obj,
@@ -317,10 +314,6 @@ def validate_model_observation(value: Any, path: str, *, window_kind: str) -> No
     requested_reasoning = require_string(obj["requested_reasoning"], f"{path}.requested_reasoning")
     policy_resolved_at = require_string(obj["policy_resolved_at"], f"{path}.policy_resolved_at")
     validate_iso(policy_resolved_at + "T00:00:00+00:00", f"{path}.policy_resolved_at")
-    if window_kind == "rolling_72h":
-        require(requested_model == PILOT_MODEL, f"{path}.requested_model must be {PILOT_MODEL} for Scheduled")
-        require(requested_reasoning == PILOT_REASONING, f"{path}.requested_reasoning must be {PILOT_REASONING} for Scheduled")
-        require(policy_resolved_at == PILOT_POLICY_DATE, f"{path}.policy_resolved_at must be {PILOT_POLICY_DATE} for Scheduled")
     metadata_status = obj["runtime_metadata_status"]
     require(metadata_status in {"observed", "request_only", "unavailable"}, f"{path}.runtime_metadata_status invalid")
     if metadata_status == "observed":
@@ -669,8 +662,7 @@ def validate_read_only_proof(value: Any, path: str, status: str, window_kind: st
         "concurrent_source_changes",
     }
     require_exact_keys(obj, fields, path)
-    scopes = {"isolated_worktree"} if window_kind == "rolling_72h" else {"isolated_worktree", "current_project"}
-    require(obj["snapshot_scope"] in scopes, f"{path}.snapshot_scope invalid")
+    require(obj["snapshot_scope"] in {"isolated_worktree", "current_project"}, f"{path}.snapshot_scope invalid")
     validate_git_id(obj["before_head"], f"{path}.before_head")
     validate_git_id(obj["after_head"], f"{path}.after_head")
     for field in fields & {
@@ -699,11 +691,9 @@ def validate_read_only_proof(value: Any, path: str, status: str, window_kind: st
     )
     require(not obj["automation_memory_used_as_evidence"], f"{path}.automation_memory_used_as_evidence must be false")
     require(
-        obj["host_automation_memory_read"] == obj["host_automation_memory_updated"],
-        f"{path} automation memory read/update must agree",
+        not obj["host_automation_memory_read"] and not obj["host_automation_memory_updated"],
+        f"{path} interactive Scout must not read or update automation memory",
     )
-    if window_kind == "manual_30d":
-        require(not obj["host_automation_memory_read"], f"{path} manual baseline must not read automation memory")
     if status != "failed":
         require(unchanged, f"{path} does not prove a read-only run")
 
@@ -865,12 +855,7 @@ def validate_project(value: Any) -> dict[str, Any]:
     validate_project_identity(obj["project_identity"], "$.project_identity")
     window = require_object(obj["evidence_window"], "$.evidence_window")
     require_exact_keys(window, {"kind", "start", "end"}, "$.evidence_window")
-    require(not native or window.get('kind') != 'rolling_72h', 'native-session candidate is interactive only')
-    require(window["kind"] in ({'current'} if inspect else {"manual_30d", "rolling_72h"}), "$.evidence_window.kind invalid")
-    if window["kind"] == "rolling_72h":
-        require(obj["project_identity"]["identity_kind"] == "content", "Scheduled v5 run requires content identity")
-        require(obj["project_identity"]["git_worktree_eligible"], "Scheduled v5 run requires isolated worktree eligibility")
-        require(obj["project_identity"]["binding_status"] != "ambiguous", "Scheduled v5 run rejects ambiguous binding")
+    require(window["kind"] in ({'current'} if inspect else {"manual_30d"}), "$.evidence_window.kind invalid")
     start = validate_iso(window["start"], "$.evidence_window.start")
     end = validate_iso(window["end"], "$.evidence_window.end")
     require(start <= end, "$.evidence_window start exceeds end")
@@ -1305,7 +1290,7 @@ def load_stdin_json() -> Any:
 
 def main() -> int:
     configure_utf8_stdio()
-    parser = argparse.ArgumentParser(description="Validate Global Owner Scout 5.20.4 JSON contracts from stdin.")
+    parser = argparse.ArgumentParser(description="Validate Global Owner Scout 5.21.0 JSON contracts from stdin.")
     parser.add_argument("--mode", choices=("project_scout", "review_pack"))
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--hash-project-card", action="store_true")

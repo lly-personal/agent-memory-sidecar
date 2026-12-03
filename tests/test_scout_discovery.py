@@ -222,14 +222,14 @@ class ScoutDiscoveryTests(unittest.TestCase):
         self.assertNotIn("- `确认 ", rendered)
         self.assertEqual(len(pack["review_cards"]), rendered.count("## 决策卡 "))
 
-    def test_scheduled_no_delta_does_not_claim_complete_project_census(self) -> None:
+    def test_bounded_no_delta_does_not_claim_complete_project_census(self) -> None:
         v = self.validator
-        pack = v.valid_review_pack(v.valid_project(status="no_material_delta", coverage="bounded", window_kind="rolling_72h"))
-        rendered = self.render_via_dispatcher(pack, "scheduled")
-        wrapper = rendered.split("::inbox-item", 1)[1]
-        self.assertIn("已核查范围", wrapper)
-        self.assertIn("未覆盖", wrapper)
-        self.assertNotIn("事实普查已完成", wrapper)
+        pack = v.valid_review_pack(v.valid_project(status="no_material_delta", coverage="bounded", window_kind="manual_30d"))
+        rendered = self.render_via_dispatcher(pack, "interactive")
+        self.assertIn("已核查范围", rendered)
+        self.assertIn("未覆盖", rendered)
+        self.assertNotIn("事实普查已完成", rendered)
+        self.assertNotIn("::inbox-item", rendered)
 
 
 if __name__ == "__main__":

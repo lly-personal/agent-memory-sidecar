@@ -26,13 +26,12 @@ def sha(label: str) -> str:
 
 
 def valid_model(*, observed: bool = True, window_kind: str = "manual_30d") -> dict[str, Any]:
-    vo = _vo()
-    requested_model = vo.PILOT_MODEL if window_kind == "rolling_72h" else "gpt-5.6-terra"
-    requested_reasoning = vo.PILOT_REASONING if window_kind == "rolling_72h" else "high"
+    requested_model = "gpt-5.6-terra"
+    requested_reasoning = "high"
     return {
         "requested_model": requested_model,
         "requested_reasoning": requested_reasoning,
-        "policy_resolved_at": vo.PILOT_POLICY_DATE if window_kind == "rolling_72h" else "2026-08-12",
+        "policy_resolved_at": "2026-08-12",
         "runtime_metadata_status": "observed" if observed else "request_only",
         "actual_model": requested_model if observed else None,
         "actual_reasoning": requested_reasoning if observed else None,
@@ -42,7 +41,7 @@ def valid_model(*, observed: bool = True, window_kind: str = "manual_30d") -> di
     }
 
 
-def valid_read_only(*, scheduled: bool = False) -> dict[str, Any]:
+def valid_read_only() -> dict[str, Any]:
     return {
         "snapshot_scope": "isolated_worktree",
         "before_context_snapshot_hash": sha("context"),
@@ -57,8 +56,8 @@ def valid_read_only(*, scheduled: bool = False) -> dict[str, Any]:
         "after_unstaged_diff_hash": sha("unstaged"),
         "diff_created": False,
         "external_write_observed": False,
-        "host_automation_memory_read": scheduled,
-        "host_automation_memory_updated": scheduled,
+        "host_automation_memory_read": False,
+        "host_automation_memory_updated": False,
         "automation_memory_used_as_evidence": False,
         "concurrent_source_changes": False,
     }
@@ -214,7 +213,7 @@ def valid_project(
             }
         ],
         "project_cards": [build_card(index + 1) for index in range(card_count)],
-        "read_only_proof": valid_read_only(scheduled=window_kind == "rolling_72h"),
+        "read_only_proof": valid_read_only(),
         "limitations": limitations,
     }
     # Synthetic contract fixtures only; never infer real discovery from cards.
@@ -307,8 +306,8 @@ def valid_review_pack(project: dict[str, Any] | None = None, *, parity_status: s
                     "global_relation": ("already_covered_exact" if card["classification"] == "already_covered" else card["classification"] if card["classification"] in {"add", "replace", "consolidate"} else "route_supported"),
                     "research": {
                         "status": "official_supported",
-                        "sources": [{"title": "Official scheduled tasks guidance", "url": "https://learn.chatgpt.com/docs/automations.md", "support": "官方资料要求在启用定时任务前验证结果是否便于审阅。"}],
-                        "conclusion": "官方资料支持在定时运行前验证用户真正看到的结果。",
+                        "sources": [{"title": "Official customization guidance", "url": "https://learn.chatgpt.com/docs/customization/memories", "support": "官方资料要求将必遵规则写入指令文件并验证用户实际看到的结果。"}],
+                        "conclusion": "官方资料支持以用户可见终态验证结果。",
                     },
                     "owner_comparison": {"current": "当前 Owner 要求完成声明有证据支持。", "gap": "尚未明确区分代理机制证据与用户终态结果证据。"},
                     "before_after": {
@@ -380,14 +379,9 @@ def run_self_test() -> None:
         valid_project(status="failed", card_count=0),
         valid_project(status="output_budget_exceeded", card_count=0),
         valid_project(coverage="bounded"),
-        valid_project(window_kind="rolling_72h"),
         valid_project(execution_protocol_failed=True),
         valid_project(thread_pages_terminal_failure=True),
     ]
-    regular_forward_test = valid_project(window_kind="rolling_72h")
-    regular_forward_test["read_only_proof"]["host_automation_memory_read"] = False
-    regular_forward_test["read_only_proof"]["host_automation_memory_updated"] = False
-    fixtures.append(regular_forward_test)
     for fixture in fixtures:
         vo.validate_project(fixture)
         tests += 1
@@ -426,33 +420,26 @@ def run_self_test() -> None:
 
     invalid = copy.deepcopy(fixtures[0])
     invalid["read_only_proof"]["host_automation_memory_read"] = True
-    expect_invalid(invalid, vo.validate_project, "manual run read automation memory")
+    expect_invalid(invalid, vo.validate_project, "interactive run read automation memory")
     tests += 1
 
-    invalid = valid_project(window_kind="rolling_72h")
-    invalid["read_only_proof"]["host_automation_memory_updated"] = False
-    expect_invalid(invalid, vo.validate_project, "scheduled run skipped required automation memory update")
+    invalid = copy.deepcopy(fixtures[0])
+    invalid["read_only_proof"]["host_automation_memory_updated"] = True
+    expect_invalid(invalid, vo.validate_project, "interactive run updated automation memory")
     tests += 1
 
-    invalid = valid_project(window_kind="rolling_72h")
+    invalid = copy.deepcopy(fixtures[0])
     invalid["read_only_proof"]["automation_memory_used_as_evidence"] = True
     expect_invalid(invalid, vo.validate_project, "automation memory used as evidence")
     tests += 1
 
-    inherited = valid_project(window_kind="manual_30d")
-    vo.require(inherited["model_observation"]["requested_model"] != vo.PILOT_MODEL, "manual fixture did not inherit a non-pilot model")
-    vo.validate_project(inherited)
+    invalid = valid_project(window_kind="rolling_72h")
+    expect_invalid(invalid, vo.validate_project, "retired rolling_72h scheduled window")
     tests += 1
 
     invalid = valid_project(window_kind="manual_30d")
     invalid["model_observation"]["actual_model"] = "different-model"
     expect_invalid(invalid, vo.validate_project, "manual actual model differs from requested")
-    tests += 1
-
-    invalid = valid_project(window_kind="rolling_72h")
-    invalid["model_observation"]["requested_reasoning"] = "high"
-    invalid["model_observation"]["actual_reasoning"] = "high"
-    expect_invalid(invalid, vo.validate_project, "scheduled reasoning differs from pilot")
     tests += 1
 
     invalid = copy.deepcopy(fixtures[0])

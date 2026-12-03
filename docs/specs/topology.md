@@ -117,12 +117,6 @@ flowchart LR
     U -->|"获准的项目或方法维护"| PM["既有工程 / Skill 维护与交付"]
     U -->|"确认 card_id@selection_token 集合"| A["Fresh Owner 联合重算 + 所见即所签原子规则包"]
     RP -.-> CR["Sidecar 按需 central_review"]
-    BS -.-> SE["可选 Scheduled Enrollment"]
-    SE --> HAC["Host Activation Control"]
-    HAC --> CP["临时 automation-source canary"]
-    CP -->|"未终态/失败"| PB["scheduled production_blocked + PAUSED"]
-    CP -->|"终态已证明"| ST["单项目 Scheduled canary"]
-    ST -.-> NI
 ```
 
 | 组件 | 唯一职责 | 不负责 |
@@ -131,19 +125,12 @@ flowchart LR
 | Agent Memory Plugin | 通过现有 marketplace/portable 分发冷启动 Anchor 与可选 Engineering Contract Review 方法；Plugin 版本和内容身份拥有方法的更新来源 | Core 实现、行为 Owner、Host Profile、自动项目启用 |
 | Public Release Resolver | 解析 latest stable 或指定版本，验证 immutable Release、tag/commit、asset digest、checksums、manifest 与 portable，并把普通文件安全展开到新目录 | 回退 `main`、跟随 archive alias、把 Marketplace 当 source authority、后台自动升级 |
 | Managed capability sources | 在 `$CODEX_HOME` 保存 Sidecar 与 canonical Owner 的 clean、可重建安装快照 | 活跃项目工作区、任务历史、候选或第二 Owner |
-| Workstation Bootstrap Skill | 同步受管源并物化 Core/global binding/Bootstrap/Scout/Doctor；只有用户明确要求 Scheduled 实验时才生成 Enrollment Pack 和调和 Host Profile | 把内容同步冒充主机激活、清理活跃工程、自动选择新项目、修改 Owner |
+| Workstation Bootstrap Skill | 同步受管源并物化 Core/global binding/Bootstrap/Scout/Doctor（原 Scheduled `apply_enrollment` 已随 ADR 0084 退役） | 把内容同步冒充主机激活、清理活跃工程、修改 Owner |
 | Workstation Reconcile / Source Authority Cutover | 从 Release 构造统一期望身份，真实读取 Marketplace/Plugin/source/runtime/Skills，并以一次确认和 fresh `plan_hash` 共同调和分发与主机物化 | 放宽普通 sync、隐式启用已禁用 Plugin、移除 Owner、修改项目 checkout 或 Scheduled |
 | Deployment Pack v4 | 只从执行后 exact readback 与本轮 Desktop 项目清单构造中文分层结果，并把安装、项目级同名 Skill 范围与未观察的加载/采用独立报告 | 接受调用方手填 Plugin 状态、用用户级安装替代项目消费者范围、自动修改项目 checkout、声称未验收的第二台设备成功 |
 | Consumer Scope Observer | 使用目标主机原生 `skills/list` 读取每个 Desktop 项目的实际候选、scope 和 enabled，再校验启用项的版本与物理 hash；开发源码不在自动发现目录 | 扫描固定仓库名单、读取 UI 文本、持久化路径或项目 ID、更新/删除项目 Skill |
 | Project Session Front Door | 当前绑定项目内先预检、只读取证并交付；显式传 project-root 与完整快照 | 强制新聊天/worktree、把调度交给用户 |
-| Current Review Executor | 在同一任务复用 Local 或已有 worktree，完成 30 天复盘、只读校验和结果交付 | 修改项目、计入 Scheduled 实验、创建额外用户任务 |
-
-| Project Discovery | 关联 Desktop 项目、自然任务、Git 内容 identity 与安全资格 | 根据固定项目名或路径决定启用 |
-| Enrollment Pack | 用中文完整显示发现、活动覆盖、安全条件、现有状态和建议动作 | 未确认即创建 Scheduled Task |
-| Host Profile | 保存当前主机的 enrollment 决策、内容 identity hash、host project/automation 映射与 cadence | 证据、候选、Review Pack、Owner 正文、跨主机租约 |
-| Host Activation Control | 创建真实 automation-source canary、观察终态、调用宿主工具暂停/恢复任务并复读状态 | 项目证据、候选判断、Owner 写入、把 enrollment 冒充生产可用 |
-| Capability canary | 在真实 Scheduled 来源只验证独立任务创建与原生任务索引终态 | Project Scout 深挖、卡片生成、长期任务、用普通任务替代生产入口 |
-| Standalone Scheduled Task | 为一个已确认项目创建独立运行、绑定证据窗口和隔离 worktree | 复用活跃任务上下文、修改工作区、决定项目集合 |
+| Current Review Executor | 在同一任务复用 Local 或已有 worktree，完成 30 天复盘、只读校验和结果交付 | 修改项目、创建额外用户任务 |
 | Native task execution | active/archived history 游标到窗口边界/EOF，选中自然任务正文分页；容量失败缩小同一请求并保留记录 | 将每页 50 项当总覆盖、丢弃失败页、未恢复 yield 就续跑 |
 | Scout runtime dispatcher | 可用 Python 3 + -B + 绝对脚本路径；inspect-context 显式传 project-root；capture-native 保全原对象，import-history 校验历史来源；Pi 原生只读 SessionManager 继续沿既有导出入口 | 从 cwd 推断项目、创建新状态控制面、把原始封存或单会话快照冒充项目绑定或完整历史 |
 | `project_scout` | 项目任务普查、事实重建、因果复盘、候选穷举、反证、抽象、证据等级与本地 owner 建议 | 授权、proposal、持久化候选、global owner 修订 |
@@ -153,7 +140,7 @@ flowchart LR
 | Integration preview | 在 Project Card 固定后读取最新 global owner，追加研究、语义关系、before/after；复用 Core 只读规则预演后确定单卡和组合动作资格 | 改写 Project Card、持久授权、按项目初始分类覆盖实际 Global 关系、提供未通过预演的确认命令 |
 | Deterministic Owner resolver | 从 Core Installation Registry 解析 canonical source，以活动 Codex home 的 global target 计算逻辑端点与 hash | 搜索项目根 Owner、猜测路径、输出物理路径或回退到项目 `AGENTS.md` |
 | Project Review Pack | 将全部 E2/E3 卡渲染为中文分层 Markdown：状态、决策索引、准确规则与选择、核对依据；完全重复文本引用一次已显示原文 | 近义压缩、补写项目语义、原始 JSON 用户界面、跨任务传输、行为 owner |
-| Deterministic renderer | 从 scripts 目录读取已验证 Review Pack；interactive 输出零 wrapper，scheduled 输出唯一末尾 wrapper | 动态导入、失败后手工重写、修复项目语义 |
+| Deterministic renderer | 从 scripts 目录读取已验证 Review Pack；interactive 输出零 wrapper、折叠技术附录与分组 Mermaid | 动态导入、失败后手工重写、修复项目语义 |
 | Visible-output verifier | 按 surface 重新验证 renderer/artifact 字节的正文 hash、卡片、动作、wrapper 数量和无尾注 | 声称已经观察实际用户 final、生成卡片、替代 renderer |
 | Delivery v2 | 绑定 artifact 名称、完整文件 hash/bytes、Review Pack/body hash、卡片与动作守恒；final 展示文件内简明建议、链接与最小绑定 | 在 manifest 保存绝对路径、正文、任务 ID、授权或长期状态 |
 | Terminal v1 | 在没有 Delivery manifest 时绑定 phase、reason、项目状态与不可确认终态 | 生成部分卡片、替代 Review Pack、声称安装或用户表面成功 |
@@ -169,7 +156,7 @@ helper 从任意 cwd 执行时都显式接收当前绑定的 project-root；当�
 `verify-final` 可在后续从原回执恢复 manifest 与原文件，无需重做发现或建立控制任务。queued 保留未观测；准确人类
 选择经文件核验和 Fresh Core 预演进入现有原子授权链，不把旧排队状态改称展示成功。
 
-Bootstrap 2.6.4 先通过 Repo Anchor 或 Git-backed plugin 的 Release Resolver 验证不可变第一跳，并把已验证 portable
+Bootstrap 2.7.0 先通过 Repo Anchor 或 Git-backed plugin 的 Release Resolver 验证不可变第一跳，并把已验证 portable
 安全展开到临时解析目录。Anchor 在同一任务从该唯一副本调用正式 Bootstrap，按 source manifest 把 Sidecar 与可选
 canonical Owner 同步到当前 Codex home 的受管 clean sources。两个显式源必须全部完成 staged clone、remote identity、
 clean worktree 与 commit 校验后再替换受管目标；任何受管源 identity 漂移或 dirty 都失败关闭。该过程不得
@@ -192,17 +179,11 @@ Core setup、Doctor、Skill 或读回失败都恢复本轮触碰的受管状态�
 内容差异为 `drifted`，缺失入口、原生失败或不完整读取为 `bounded`。不扫描源码目录、不修改配置或 checkout。
 只有 `exact` 可与安装读回共同产生技术检查的 `ready`；当前 Desktop 进程加载、Scout 实际执行与自然采用独立未证。
 
-Bootstrap 安装并验证 Skill 后，交互入口不需要 Host Enrollment。只有用户明确要求 Scheduled 实验时，Bootstrap
-才为用户确认的 `active + eligible` 项目建立 Host Enrollment。`active` 来自滚动 30 天自然用户任务，
-Scout、测试、自动化和委派任务不计入；`eligible` 要求 Git worktree 隔离。来源识别不足时显示 `bounded /
-建议试运行`，非 Git 项目保持可见但不创建周期任务。Enrollment 后任务默认保持暂停，直到同一主机的真实
-automation-source canary 在 180 秒外部观察预算内取得原生索引终态。canary 不通过时 Host Activation Control
-复读任务为 `PAUSED` 并报告 `production_blocked`；只读 Scout 不负责自暂停。
+Bootstrap 安装并验证 Skill 后，所有具备原生绑定与输出授权的 Git 工程即可直接由用户显式触发交互复盘；原 Scheduled 实验（`apply_enrollment` / `global_owner_scout_enrollment_pack_v1` / `global_owner_scout_host_profile_v1`）已随 [ADR 0084](../decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md) 正式退役（`v0.7.7` 留作历史锚点）。
 
 旧五场景投影矩阵是历史机制的证据，不外推到当前同任务入口。当前技术切片包括 Local clean/dirty、已有 worktree、
 30 天 active/archived history、明确分页失败、输出授权缺失、queued 原文件恢复及篡改拒绝。真实新任务是否采用安装
 Skill、实际 UI 展示和自然选择仍分别观察；安装源中的新文件不等于运行时采用，不为补齐证据新建测试任务。
-Scheduled 的模型、自动化 memory、激活 canary 与计数继续按对应 Skill 契约执行，不由交互修复恢复。
 
 ## 数据流
 
@@ -327,7 +308,7 @@ Claude Code 原生 Plugin 与 Antigravity 本地技能目录读取相同 Skill �
 | **L3** | 规则审批与受控写入 | 已支持（CLI + Hooks） | **阻断（须先通过 ADR）** | **阻断（须先通过 ADR）** | **阻断（须先通过 ADR）** |
 
 - Pi、Claude Code 与 Antigravity 进入 L3 前必须由正式 ADR 批准“不可伪造的宿主原生确认原语”；禁止任何未经批准的写入代码、Hook 或关键词/自然语言匹配确认。
-- Scheduled 实验（`PAUSED / 0 of 14`）与日常交互式验收独立解耦，`global_owner_scout_host_profile_v1` 仍保留用于可选实验持久化。
+- 原 Scheduled 实验已随 [ADR 0084](../decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md) 正式退役（`v0.7.7` 留作历史锚点）。
 
 ## Scope 与 Desktop
 

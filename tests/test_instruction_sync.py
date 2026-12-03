@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,30 @@ from agent_memory_sidecar.installation import InstallationRegistry
 
 
 class InstructionSyncTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template = tempfile.TemporaryDirectory()
+        troot = Path(cls._template.name)
+        cls._template_source = troot / "source"
+        cls._template_remote = troot / "remote.git"
+        cls._template_source.mkdir()
+        cls.git(cls._template_source, "init", "-b", "main")
+        cls.git(cls._template_source, "config", "user.name", "Fixture")
+        cls.git(cls._template_source, "config", "user.email", "fixture@example.invalid")
+        cls.git(cls._template_source, "config", "core.autocrlf", "false")
+        (cls._template_source / "global").mkdir()
+        (cls._template_source / "global" / "AGENTS.md").write_bytes(b"# Fixture rules\nUse evidence.\n")
+        cls.git(cls._template_source, "add", ".")
+        cls.git(cls._template_source, "commit", "-m", "initial")
+        cls.git(troot, "init", "--bare", str(cls._template_remote))
+        cls.git(cls._template_source, "remote", "add", "origin", str(cls._template_remote))
+        cls.git(cls._template_source, "push", "-u", "origin", "main")
+        cls._template_remote_marker = cls.git(cls._template_source, "remote", "get-url", "origin")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._template.cleanup()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -30,18 +55,13 @@ class InstructionSyncTests(unittest.TestCase):
         self.codex = self.root / "codex"
         self.pi = self.root / "pi"
         self.state = self.root / "state"
-        self.source.mkdir()
-        self.git(self.source, "init", "-b", "main")
-        self.git(self.source, "config", "user.name", "Fixture")
-        self.git(self.source, "config", "user.email", "fixture@example.invalid")
-        self.git(self.source, "config", "core.autocrlf", "false")
-        (self.source / "global").mkdir()
-        (self.source / "global" / "AGENTS.md").write_bytes(b"# Fixture rules\nUse evidence.\n")
-        self.git(self.source, "add", ".")
-        self.git(self.source, "commit", "-m", "initial")
-        self.git(self.root, "init", "--bare", str(self.remote))
-        self.git(self.source, "remote", "add", "origin", str(self.remote))
-        self.git(self.source, "push", "-u", "origin", "main")
+        shutil.copytree(self._template_source, self.source)
+        shutil.copytree(self._template_remote, self.remote)
+        cfg = self.source / ".git" / "config"
+        cfg_text = cfg.read_text(encoding="utf-8")
+        escaped_url = self.remote.as_posix().replace("\\", "\\\\").replace('"', '\\"')
+        cfg_text = re.sub(r'(?m)^(\s*url\s*=\s*).*$', lambda match: f'{match.group(1)}"{escaped_url}"', cfg_text, count=1)
+        cfg.write_text(cfg_text, encoding="utf-8")
         env = patch.dict(os.environ, {"CODEX_HOME": str(self.codex), "PI_CODING_AGENT_DIR": str(self.pi),
                                       "CLAUDE_CONFIG_DIR": "", "GEMINI_HOME": ""})
         env.start()

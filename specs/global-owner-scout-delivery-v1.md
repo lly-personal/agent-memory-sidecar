@@ -153,7 +153,7 @@ A valid file or concise recommendation is not proof of user comprehension, natur
 6. History covers both active/archived partitions to the frozen window boundary/EOF; a 50-item page is not a total cap. Failed
    reads preserve independent evidence and exact coverage gaps.
 7. Real installed-entry discovery, display, comprehension, confirmation, adoption and revocation remain unverified until observed;
-   tests and installation do not replace these outcomes. Scheduled activation remains independently paused.
+   tests and installation do not replace these outcomes. Scheduled activation has since been retired by [ADR 0084](../docs/decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md) (`v0.7.7` historical anchor).
 
 ## Manifest-free terminal
 

@@ -11,7 +11,7 @@ Agent Memory Core 的完整行为闭环依赖“可核验的宿主原生授权�
 - **Codex Desktop**：具备原生 `UserPromptSubmit` / `compact` Hook 绑定、Core SQLite `approval_consumptions` 与本机 `AGENTS.md` 事务写入能力，已承载完整三阶能力。
 - **Pi**、**Claude Code** 与 **Antigravity**：当前已具备只读或确定性指令投影所需上下文入口，但尚无统一、不可伪造的宿主原生规则确认原语。
 
-同时，Scheduled Scout 实验保持独立暂停（`PAUSED / 0 of 14`），不作为交互式项目理解或日常规则验收的前置条件。
+同时，原处于独立暂停（`PAUSED / 0 of 14`）的 Scheduled Scout 实验已由 [ADR 0084](0084-retire-scheduled-scout-and-ux-convergence.zh.md) 正式退役（`v0.7.7` 留作历史锚点），不作为交互式项目理解或日常规则验收的前置条件。
 
 ## 三阶能力阶梯（Multi-Host Capability Ladder）
 

@@ -546,12 +546,23 @@ class ScoutProjectMapTests(unittest.TestCase):
         pack['review_pack_hash'] = v.review_pack_hash(pack)
         rendered = render_review_pack(pack, surface='interactive')
         self.assertIn('```mermaid\nflowchart LR\n', rendered)
-        self.assertNotIn('用户["入口"]|<x>', rendered.split('```mermaid', 1)[1].split('```', 1)[0])
+        mermaid_block = rendered.split('```mermaid', 1)[1].split('```', 1)[0]
+        self.assertNotIn('用户["入口"]|<x>', mermaid_block)
+        self.assertIn('subgraph n0[', mermaid_block)
+        self.assertIn('<details>\n<summary>展开关系明细与能力环境矩阵</summary>', rendered)
+        self.assertIn('<details>\n<summary>展开协议状态、证据来源与发现去向</summary>', rendered)
+        self.assertIn('关键交接：\n- ', rendered)
         self.assertEqual('ok', verify_visible_output(rendered, surface='interactive')['status'])
+
+        inspect_rendered = render_review_pack(map_pack('inspect'), surface='interactive')
+        self.assertNotIn('可选择总览、路径或矩阵', inspect_rendered)
+        self.assertEqual('ok', verify_visible_output(inspect_rendered, surface='interactive')['status'])
 
         rule_pack = v.valid_review_pack(v.valid_project(card_count=1))
         rendered_rule = render_review_pack(rule_pack, surface='interactive')
         self.assertIn('<details>\n<summary>展开完整核对依据</summary>\n\n### 完整核对依据', rendered_rule)
+        for leaked in ('Rule Projection', '当前 global owner 关系', '- Before：', '- After：', '- Unchanged：'):
+            self.assertNotIn(leaked, rendered_rule)
         self.assertEqual('ok', verify_visible_output(rendered_rule, surface='interactive')['status'])
 
     def test_zero_card_host_branching_causal_brief_and_single_visual_render(self):
@@ -573,6 +584,57 @@ class ScoutProjectMapTests(unittest.TestCase):
         self.assertNotEqual(brief_a, brief_b)
         self.assertIn('[推断 · 远端 macOS]', brief_b)
         self.assertIn('[设计规定 ·', brief_a)
+
+        # 1a-dedup. Identical edge.label and claim.statement do not stutter in brief while keeping [qualifier].
+        dup_pack = copy.deepcopy(base_pack)
+        dup_edge = dup_pack['project_result']['project_map']['edges'][0]
+        dup_edge['claims'][0]['statement'] = dup_edge['label']
+        dup_pack['review_pack_hash'] = v.review_pack_hash(dup_pack)
+        dup_brief = render_conversation_brief(dup_pack)
+        self.assertIn(f"{dup_edge['label']} [设计规定 ·", dup_brief)
+        self.assertEqual(1, dup_brief.count(dup_edge['label']))
+
+        # 1a-quirks. Standalone HTML fragment sets explicit color on table/td for Quirks Mode dark theme.
+        template_text = (SCRIPTS.parent / 'assets' / 'project-map.html').read_text(encoding='utf-8')
+        self.assertIn('#__SCOUT_ROOT__ th,#__SCOUT_ROOT__ td{', template_text)
+        self.assertIn('color:var(--sm-fg)}', template_text)
+        self.assertIn('function journeyCovers(', template_text)
+        self.assertIn('function renderAdviceChildren(', template_text)
+        self.assertNotIn('scrollIntoView(', template_text)
+
+        # 1a-punct. Question-mark journey titles do not emit double punctuation `？：`.
+        q_pack = copy.deepcopy(base_pack)
+        q_pack['project_result']['project_map']['journeys'][0]['label'] = '第一次说明，下次是否还要再说？'
+        q_pack['review_pack_hash'] = v.review_pack_hash(q_pack)
+        q_brief = render_conversation_brief(q_pack)
+        self.assertIn('第一次说明，下次是否还要再说？', q_brief)
+        self.assertNotIn('？：', q_brief)
+
+        # 1a-mermaid-deep. Iterative mermaid_map handles a 1,050-node containment chain and multi-parent contains edges.
+        deep_nodes = [{
+            'id': f'n_{i}', 'label': f'Node {i}', 'kind': 'component',
+            'summary': 'chain', 'owner': 'o',
+            'claims': [{'layer': 'design', 'environment': 'local', 'statement': 's', 'evidence_refs': ['owner:a']}],
+            'evidence_refs': ['owner:a'], 'card_ids': [],
+        } for i in range(1050)]
+        deep_edges = [{
+            'id': f'e_{i}', 'source': f'n_{i}', 'target': f'n_{i + 1}', 'kind': 'contains',
+            'label': 'contains',
+            'claims': [{'layer': 'design', 'environment': 'local', 'statement': 's', 'evidence_refs': ['owner:a']}],
+            'evidence_refs': ['owner:a'], 'card_ids': [],
+        } for i in range(1049)]
+        # Add a multi-parent contains edge to verify parent gets inner node inside sg_<id>.
+        deep_edges.append({
+            'id': 'e_shared', 'source': 'n_0', 'target': 'n_2', 'kind': 'contains',
+            'label': 'shared',
+            'claims': [{'layer': 'design', 'environment': 'local', 'statement': 's', 'evidence_refs': ['owner:a']}],
+            'evidence_refs': ['owner:a'], 'card_ids': [],
+        })
+        deep_lines = project_map.mermaid_map({'nodes': deep_nodes, 'edges': deep_edges}, layered=True)
+        joined_deep = '\n'.join(deep_lines)
+        self.assertIn('subgraph sg_n0["Node 0"]', joined_deep)
+        self.assertIn('n0["Node 0"]', joined_deep)
+        self.assertIn('n0 -.->', joined_deep)
 
         # 1b. Malformed {"project_result": None} fails cleanly with ContractError instead of AttributeError.
         with tempfile.TemporaryDirectory() as tmp:

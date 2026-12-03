@@ -228,8 +228,8 @@ def compute_expected_files(
         "docs/specs/interface.md",
         _sub_once(
             text_of("docs/specs/interface.md"),
-            r"`agent-memory-workstation-bootstrap` Skill [0-9]+\.[0-9]+\.[0-9]+ 提供三个显式模式",
-            f"`agent-memory-workstation-bootstrap` Skill {bootstrap} 提供三个显式模式",
+            r"`agent-memory-workstation-bootstrap` Skill [0-9]+\.[0-9]+\.[0-9]+ 提供两个显式模式",
+            f"`agent-memory-workstation-bootstrap` Skill {bootstrap} 提供两个显式模式",
             "interface.md bootstrap",
         ),
     )

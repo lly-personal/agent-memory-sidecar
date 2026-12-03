@@ -68,7 +68,7 @@
 
 ### Versions, hashing & privacy
 
-- Skill `5.20.2`; Project result `global_owner_scout_project_v7`; Review Pack `global_owner_scout_review_pack_v8`; Delivery `global_owner_scout_delivery_v2`; manifest-free terminal `global_owner_scout_terminal_v1`; user locale `zh-CN`.
+- Wire contracts: Project result `global_owner_scout_project_v7` (`native`: `v8`); Review Pack `global_owner_scout_review_pack_v8` (`native`: `v9`); Delivery `global_owner_scout_delivery_v2`; manifest-free terminal `global_owner_scout_terminal_v1`; user locale `zh-CN` (Skill version is owned solely by `SKILL.md` and `scripts/validate_output.py`).
 - Canonical hashes use UTF-8 JSON with sorted keys and compact separators excluding their own hash field (`project_claim_hash`, `review_pack_hash`).
 - Evidence refs allow owner sections, ADRs, tests, commits, or event classes; forbid absolute paths, raw dialogue, full commands, accounts, tokens, raw remotes, project IDs, automation IDs, or diagnostic bodies.
 - E1 supports clearly labelled engineering hypotheses only (never rule candidates). Show every E2/E3 card (no cap/truncation); order actionable advice by evidenced impact and dependencies before freezing.
@@ -94,7 +94,7 @@ session_coverage, evidence_sources, events, observations, project_cards,
 read_only_proof, limitations, purpose, project_map
 ```
 
-- `project_identity`: `identity_kind` (`content|host_local`), `content_identity_hash, host_project_ref_hash, git_worktree_eligible, binding_status` (`bound|rebound|ambiguous`). Scheduled requires `content`, worktree eligibility, and non-ambiguous binding. Derived via Bootstrap `enrollment.py inspect-project` (`project_content_identity_v1`), never raw-remote hashing.
+- `project_identity`: `identity_kind` (`content|host_local`), `content_identity_hash, host_project_ref_hash, git_worktree_eligible, binding_status` (`bound|rebound|ambiguous`). Derived via Bootstrap `enrollment.py inspect-project` (`project_content_identity_v1`), never raw-remote hashing.
 - `session_coverage`:
   ```text
   task_index_limit, index_pages_read, index_terminals, discovered_task_count, window_task_count, selected_task_count,
@@ -133,7 +133,7 @@ owner_parity, review_cards, selection_preview, limitations, review_pack_hash
   - Integration fields: `global_relation, research, owner_comparison, before_after, globalization_risk, repeat_status, supersedes`.
   - Actual integration relation drives `recommended_action` (`already_covered_exact` -> `ignore`; challenged -> `edit`; `route_supported` -> `keep_project`/`make_skill`). Revising merged obligations or projections returns to Phases 5–6 for a new revision without overwriting frozen artifacts.
 - **Core preview (`prepare-review`)**: Pass draft Pack on stdin (optional repeated `--select-card <id>`). Reads installed Core artifact without writes and binds `selection_preview` (`core_artifact_sha256, result` = `rule_bundle_preview_v2` with per-rule + `managed_block` capacity, `error_code`) or `null` when no global mutation is proposed. Covered/no-persistence cards use `recommended_action=ignore`, `allowed_actions=[]`, `selection_token=null`. `confirm` exists only for matched-parity `global_agents` `add/replace/consolidate` cards with ready Core preview.
-- **Deterministic render & verify**: `render-review --surface interactive|scheduled` emits warnings, decision index (nonempty action sets only), cards (single verbatim `When/Do/Skip` body referenced thereafter), evidence, technical appendix, and validation receipt (plus 1 trailing Inbox wrapper for `scheduled`, 0 wrappers and never `今日需要判断` for `interactive`). `verify-visible --surface ...` checks body hash, card/action conservation, wrapper count, single recovery JSON block only, and zero trailing notes. `output_budget_exceeded` fails the whole run.
+- **Deterministic render & verify**: `render-review --surface interactive` emits warnings, decision index (nonempty action sets only), cards (single verbatim `When/Do/Skip` body referenced thereafter), collapsed evidence/technical appendix, and validation receipt (`wrapper_count=0`, zero Inbox wrappers, never `今日需要判断`). `verify-visible --surface interactive` checks body hash, card/action conservation, zero wrappers, single recovery JSON block only, and zero trailing notes. `output_budget_exceeded` fails the whole run.
 
 ## Interactive Delivery
 
@@ -183,11 +183,6 @@ Render exclusively via `python -B scripts/scout.py render-terminal` for any pre-
 - `留在项目 <card_id>` / `改做 Skill <card_id>`: creates a separately confirmable owner change.
 - `忽略 <card_id>`: persists nothing. Do not mix confirmation with non-confirm actions in one reply.
 
-## Entry and Prompt gate
+## Interactive entry boundary
 
-- Formal interactive entry: `$global-owner-scout 复盘当前项目` in the bound target Git task (`manual_30d`, zero automation memory, host-resolved resource metadata, no Scheduled counters). Completes read-only in Local or existing worktree; preflight failure emits Terminal v1 before deep reads.
-- Scheduled Prompt (v5.4 paused policy): contains Skill/mode, rolling window, contracts, model/reasoning, and safety boundaries only (no fixed `project_key`, path, host ID, allowlist, candidate, or procedure).
-
-## Production activation gate
-
-Host Activation Control must run a disposable standalone `automation-source` canary (`list_threads(limit=50)` observed within 180s from a separate interactive task) before resuming one project canary. Timeout yields `host_activation_blocked / native_index_non_terminal`, re-reads automation as `PAUSED`, and deletes the disposable automation. Scout never alters automation state.
+- Formal interactive entry: `$global-owner-scout 复盘当前项目` (`manual_30d`) or “看懂当前工程全貌” (`current`) in the bound target Git task (zero automation memory, host-resolved resource metadata). Completes read-only in Local or existing worktree; preflight failure emits Terminal v1 before deep reads. Scheduled Scout (`rolling_72h` / `::inbox-item` / `apply_enrollment`) is retired per ADR 0084 (`v0.7.7` historical anchor).

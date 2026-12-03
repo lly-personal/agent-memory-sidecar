@@ -49,6 +49,7 @@ ACTIVE_DOCUMENTS = (
     ROOT / "docs" / "decisions" / "0081-capacity-preflight-and-owner-delivery.zh.md",
     ROOT / "docs" / "decisions" / "0082-installed-memory-command-entry.zh.md",
     ROOT / "docs" / "decisions" / "0083-multihost-capability-ladder.zh.md",
+    ROOT / "docs" / "decisions" / "0084-retire-scheduled-scout-and-ux-convergence.zh.md",
     ROOT / "specs" / "README.md",
     ROOT / "specs" / "agent-memory-core-v1.md",
     ROOT / "specs" / "global-instruction-sync-v1.md",
