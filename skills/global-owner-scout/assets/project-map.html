@@ -285,8 +285,8 @@
 #__SCOUT_ROOT__ .sm-rel-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #__SCOUT_ROOT__ .sm-rel-head .sm-btn-quiet{margin-left:-10px}
 #__SCOUT_ROOT__ .sm-table-wrap{width:100%;overflow-x:auto;border:1px solid var(--sm-border);border-radius:8px}
-#__SCOUT_ROOT__ table{width:100%;border-collapse:collapse;font-size:.96em}
-#__SCOUT_ROOT__ th,#__SCOUT_ROOT__ td{text-align:left;vertical-align:top;padding:9px 11px;border-bottom:1px solid var(--sm-border)}
+#__SCOUT_ROOT__ table{width:100%;border-collapse:collapse;font:inherit;font-size:.96em;color:var(--sm-fg)}
+#__SCOUT_ROOT__ th,#__SCOUT_ROOT__ td{text-align:left;vertical-align:top;padding:9px 11px;border-bottom:1px solid var(--sm-border);color:var(--sm-fg)}
 #__SCOUT_ROOT__ th{font-weight:600;color:var(--sm-muted);background:var(--sm-subtle)}
 #__SCOUT_ROOT__ tr:last-child td{border-bottom:none}
 #__SCOUT_ROOT__ .sm-cov-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
@@ -577,7 +577,7 @@ function renderJourneySection(){
             <div class="sm-step-body">
               <div><button type="button" class="sm-btn sm-btn-quiet" data-select-kind="node" data-select-id="${esc(nid)}" aria-pressed="${pressed}">${esc(target?.title||nid)}</button></div>
               <p class="sm-meta">${idx===0?'入口':'交接'}：${esc(detail)}</p>
-              ${claims.slice(0,2).map(c=>`<p class="sm-meta"><span class="sm-tag ${c.layer==='unknown'?'sm-tag-warn':''}">${esc(source.layer_labels[c.layer])} · ${esc(c.environment)}</span> ${esc(c.statement)}</p>`).join('')}
+              ${claims.slice(0,2).map(c=>{const dNorm=String(detail||'').trim().replace(/[。.]$/,'');const sNorm=String(c.statement||'').trim().replace(/[。.]$/,'');const body=sNorm&&sNorm!==dNorm?` ${esc(c.statement)}`:'';return `<p class="sm-meta"><span class="sm-tag ${c.layer==='unknown'?'sm-tag-warn':''}">${esc(source.layer_labels[c.layer])} · ${esc(c.environment)}</span>${body}</p>`;}).join('')}
             </div>
           </li>`;
         }).join('')}

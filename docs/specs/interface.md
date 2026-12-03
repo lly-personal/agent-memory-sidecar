@@ -297,7 +297,7 @@ deploy、edit、consolidate 或 revoke 在提交前失败使用“未部署”�
 普通浏览只改变本地图谱状态；相同宿主状态回写不重绘、不重新聚焦。程序聚焦使用 `preventScroll`，不操作父聊天滚动。
 续问携带同一报告、对象与建议身份，但不产生授权。平台参数必须核对当前消费者支持，不能把其他宿主的同名 API 当成支持。
 
-Global Owner Scout 的交互或 Scheduled 输出都是只读 `review draft`，不是 Core proposal。内部 Project Card 和用户可见
+Global Owner Scout 的交互输出（以及只读恢复的历史 Scheduled 报告）都是只读 `review draft`，不是 Core proposal。内部 Project Card 和用户可见
 Review Pack 只存在于当前任务结果；interactive 可以写入当前任务宿主显式提供、位于项目外的不可变
 generated-output artifact，但不得写入 Store、文件 Inbox、项目文件或 `AGENTS.md`。
 
@@ -468,7 +468,7 @@ context_snapshot_sha256
 
 `execution_context=local|linked_worktree`；snapshot 覆盖所有其他字段且无路径。Project 的 `read_only_proof` 增加
 `before_context_snapshot_hash/after_context_snapshot_hash`，绑定包括未跟踪内容的前后完整结果；交互允许
-`snapshot_scope=current_project|isolated_worktree`，Scheduled 只允许后者。指纹变化阻断稳定性声明，归因未知时不得称为 Agent 写入。
+`snapshot_scope=current_project|isolated_worktree`（已按 ADR 0084 退役的 Scheduled 历史报告仅允许后者）。指纹变化阻断稳定性声明，归因未知时不得称为 Agent 写入。
 交互仍使用 `manual_30d`、当前任务宿主资源、无 automation memory；不覆盖 model/thinking。
 
 ### 真实用户旅程验收
@@ -569,7 +569,7 @@ v5 保留主机身份与顶层字段，增加严格来源与发现关联；不�
 精确字段由 [Scout contracts](https://github.com/lly-personal/agent-memory-sidecar/blob/main/skills/global-owner-scout/references/contracts.md) 拥有；
 [独立语料评分](https://github.com/lly-personal/agent-memory-sidecar/blob/main/skills/global-owner-scout/references/discovery-evaluation/rubric.md) 验证发现能力，不能用格式校验替代。
 交互 `manual_30d` 执行器在任务普查前运行 `inspect-output`，失败使用 `output_preflight_unavailable / preflight`；最终交付仍重新校验。
-Scheduled 使用既有最终 Inbox wrapper 与可见文本校验，不增加文件输出根或预览能力依赖。
+历史 Scheduled（已按 [ADR 0084](../decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md) 退役，`v0.7.7` 留作历史锚点）曾使用既有最终 Inbox wrapper 与可见文本校验；现行交互流程仅保留项目外报告文件与原报告恢复链。
 
 `session_coverage` 至少记录任务索引上限、发现数、窗口内数量、选择数、完整读取数、turn page 数、排除理由、
 是否截断，以及 `complete/bounded/degraded`。达到宿主任务索引上限、未读到窗口边界或无法继续分页时只能使用
@@ -593,8 +593,7 @@ Scheduled 使用既有最终 Inbox wrapper 与可见文本校验，不增加文�
 `identity_kind, content_identity_hash, host_project_ref_hash, git_worktree_eligible, binding_status`。
 内容身份复用现有 `project_content_identity_v1` 与 Bootstrap 的只读 `enrollment.py inspect-project`，不自行对原始 remote URL 取 hash。
 Git 快照一致与身份投影正确分别取证；旧报告身份错误只撤回该层资格，在新结果中使用正式投影，不改写原文件或抹除独立有据内容。
-`binding_status` 为 `bound`、`rebound` 或 `ambiguous`；只有非 ambiguous 的 Git content identity 可以运行
-Scheduled Scout 或沿用跨路径 Host Enrollment。
+`binding_status` 为 `bound`、`rebound` 或 `ambiguous`；只有非 ambiguous 的 Git content identity 可用于跨路径稳定身份关联（原 Scheduled Scout 与 Host Enrollment 已按 ADR 0084 退役）。
 
 每张 Project Card 必须包含：
 
@@ -775,8 +774,7 @@ Store、常驻规则或独立更新器。正常工程任务按需选择方法，
 - `session_coverage.status=bounded/degraded` 时必须精确声明未覆盖范围；项目 Git、owner 和验收事实仍可形成
   有限结果，但不得用布尔值或模糊措辞伪造完整任务普查。
 - 原生执行与内容覆盖按上面的 Session coverage 分类；未恢复执行仍使用 `failed / execution_protocol_failed`，
-  不能用内容降级掩盖执行未知。可恢复错误必须保留，原失败包也不改写。Scheduled 状态变更不属于只读 Scout；外部 Host Activation Control 观察到
-  首次协议错误后执行并复读 `PAUSED`。没有实际控制面调用时只能报告“需要暂停”，不得声称已暂停。
+  不能用内容降级掩盖执行未知。可恢复错误必须保留，原失败包也不改写。（Scheduled 已按 ADR 0084 退役；若恢复历史记录，状态变更不属于只读 Scout，无实际控制面调用时不得声称已暂停。）
 - 输入缺失、结构不合法、E1 晋升、隐私泄漏、工作区变化、未经授权的外部写操作或无法证明只读时，该项目 Review Pack
   显示失败终态；不得输出未通过校验的卡。
 - pre-manifest 失败必须通过 Terminal v1 renderer 输出，不得把失败对象交给 Delivery manifest receipt，也不得手写

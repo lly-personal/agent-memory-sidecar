@@ -89,9 +89,13 @@ def render_conversation_brief(pack: dict[str, Any]) -> str:
                     layer_label = LAYERS.get(claim['layer'], claim['layer'])
                     env_label = claim.get('environment', '')
                     qualifier = f"{layer_label} · {env_label}" if env_label else layer_label
-                    statement = claim['statement']
-                    claim_text = f"[{qualifier}] {statement}"
-                    step_desc = f"{detail}；{claim_text}"
+                    statement = claim['statement'].strip()
+                    label_norm = edge['label'].strip().rstrip('。.')
+                    stmt_norm = statement.rstrip('。.')
+                    if stmt_norm and (stmt_norm == label_norm or statement in detail):
+                        step_desc = f"{detail} [{qualifier}]"
+                    else:
+                        step_desc = f"{detail}；[{qualifier}] {statement}"
                 else:
                     step_desc = detail
                 handoffs.append(f"{nodes[edge['source']]} → {nodes[edge['target']]}（{step_desc}）")

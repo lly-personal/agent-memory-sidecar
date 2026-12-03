@@ -585,6 +585,20 @@ class ScoutProjectMapTests(unittest.TestCase):
         self.assertIn('[推断 · 远端 macOS]', brief_b)
         self.assertIn('[设计规定 ·', brief_a)
 
+        # 1a-dedup. Identical edge.label and claim.statement do not stutter in brief while keeping [qualifier].
+        dup_pack = copy.deepcopy(base_pack)
+        dup_edge = dup_pack['project_result']['project_map']['edges'][0]
+        dup_edge['claims'][0]['statement'] = dup_edge['label']
+        dup_pack['review_pack_hash'] = v.review_pack_hash(dup_pack)
+        dup_brief = render_conversation_brief(dup_pack)
+        self.assertIn(f"{dup_edge['label']} [设计规定 ·", dup_brief)
+        self.assertEqual(1, dup_brief.count(dup_edge['label']))
+
+        # 1a-quirks. Standalone HTML fragment sets explicit color on table/td for Quirks Mode dark theme.
+        template_text = (SCRIPTS.parent / 'assets' / 'project-map.html').read_text(encoding='utf-8')
+        self.assertIn('#__SCOUT_ROOT__ th,#__SCOUT_ROOT__ td{', template_text)
+        self.assertIn('color:var(--sm-fg)}', template_text)
+
         # 1b. Malformed {"project_result": None} fails cleanly with ContractError instead of AttributeError.
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(v.ContractError):
