@@ -46,12 +46,9 @@
 - `project_content_identity`：由规范化 Git remote identity 与 primary folder 仓库内相对位置派生的隐私安全标识；
   用于跨设备识别同一内容工程，不包含本机路径或 Codex `projectId`。
 - `host_project_id`：当前 Codex Desktop 对本机项目的执行标识；只用于当前主机绑定，不进入 Git 或跨设备 identity。
-- `host_enrollment`：用户确认当前主机是否为一个已发现项目运行 Global Owner Scout 的本机配置；不是行为 Owner。
 - `project_session_front_door`：当前绑定 Git 项目任务中的唯一 Scout 用户入口；解析显式查看、复盘及原报告续接，
   核对Fresh绑定与完整快照，在当前Local或用户已有worktree中只读执行，不自动另建任务。
-- `isolated_review_executor`：历史前门自动创建worktree任务的名称；当前交互入口不创建这种执行者。
-  已由用户选择的worktree仍是合法上下文；Scheduled的隔离要求由其独立契约维护。
-- `enrollment_pack`：Bootstrap 对本机项目发现、自然活动覆盖、隔离资格、现有状态和建议动作的中文确认界面。
+- `isolated_review_executor`：历史前门自动创建worktree任务的名称；当前交互入口不创建这种执行者，已由用户选择的worktree仍是合法上下文（原 Scheduled 分支已随 ADR 0084 退役）。
 - `task_review_artifact`：当前 Scout 任务在宿主显式 generated-output root 中创建的不可变完整 Review Pack；它位于
   被复盘项目外，只在当前任务展示，不被跨任务发现或摄取，不是 Store、Inbox、数据库、Manifest 或行为 Owner。
 - `scout_delivery_manifest`：`global_owner_scout_delivery_v2` 的紧凑控制面；绑定同源Markdown与可选原生交互投影、

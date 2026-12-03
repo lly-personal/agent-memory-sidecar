@@ -334,37 +334,17 @@ metadata 缺失必须保留可区分 detail，外层失败仍固定为 `release_
 Bootstrap 工作站调和，并安装 Bootstrap/Scout；不得要求 project ID、项目名单或资源配置，不得在当前任务把新安装
 Skill 冒充已加载。原生 Skill 支持自动发现；未显示或宿主明确要求时才提示刷新。source/host 物化与已请求的只读检查在当前任务完成，不能推导自动加载。
 
-`agent-memory-workstation-bootstrap` Skill 2.6.4 提供三个显式模式：
+`agent-memory-workstation-bootstrap` Skill 2.7.0 提供两个显式模式（原 Scheduled `apply_enrollment` / `global_owner_scout_enrollment_pack_v1` / `global_owner_scout_host_profile_v1` 已随 ADR 0084 退役，`v0.7.7` 留作历史锚点）：
 
 - `inspect`：从 Resolver 已验证的 Release/source manifest 与 portable 组件构造唯一 `DesiredBundleIdentity`，再真实读取
   Marketplace/Plugin/source/runtime/Skills。fresh/同 identity 直接同步并部署；只有既有 Sidecar 或 Marketplace identity 变化时
   显示一份人类可读计划并等待一次确认，再消费 fresh hash 原子 apply。显式禁用 Plugin 保持不变并阻断。随后验证 Core、
-  global binding、Doctor 与 versioned Skills；Skill 安装通过不证明自动加载；交互 Scout 无需 Host Enrollment。项目发现和
-  `global_owner_scout_enrollment_pack_v1` 继续作为信息面；Scheduled 阻断时不得要求
-  用户处理新的 enrollment 建议，也不得改变 Scheduled Task 或 Host Profile。
+  global binding、Doctor 与 versioned Skills；Skill 安装通过不证明自动加载；交互 Scout 安装后即可显式触发。
 - `verify_consumer`：用户要求验收时，在同一任务检查目标主机的完整项目范围；只读执行不证明模型自动加载或自然采用。
-- `apply_enrollment`：只在用户明确要求复测或配置 Scheduled 实验时，消费当前 Enrollment Pack 的明确选择并原子调和
-  `$CODEX_HOME/global-owner-scout/host-profile.json` 与对应 Scheduled Task。
-
-`enabled` 只表示用户授权本机配置该项目，不表示 automation 当前 Active 或生产可用。`apply_enrollment` 为新项目
-建立配置后必须先保持 `PAUSED`，再由当前交互任务中的 Host Activation Control 创建一个临时 standalone
-automation-source canary。canary 只允许调用一次 `list_threads(limit=50)`；外部验收任务以 `wait_threads`/读取任务
-状态观察最多 180 秒。只有明确终态才允许恢复一个 Project Scout canary。预算届满仍为 `inProgress` 时输出
-`host_activation_blocked / native_index_non_terminal`，实际复读相关任务为 `PAUSED`，删除临时 automation，且不
-改变用户 enrollment 决策。
-
-Project Scout 是只读证据面，不得调用 Scheduled 管理工具、修改 Host Profile 或声称已暂停自己。创建、暂停、
-恢复、删除的实际执行者只能是 Bootstrap / 当前交互任务的宿主控制面；每次变更后必须重新读取实际 automation
-状态。普通任务、普通 worktree 测试、fixture、Doctor、Skill 安装或 `ACTIVE` 配置均不能替代上述生产门禁。
-
-项目依次分类为 `discovered`、`active`、`eligible`、`enrolled`。`active` 要求滚动 30 天内至少一次自然用户任务；
-Scout、测试、自动化和委派任务不计入。`eligible` 要求 Git 工程与 worktree 隔离。来源识别不完整时
-`activity_coverage=bounded`，推荐只能是 `trial`；非 Git 项目推荐 `blocked`。
 
 Git 项目内容 identity 采用 `project_content_identity_v1`：把移除凭据、query、fragment 与末尾 `.git` 的规范化
 remote identity 和 primary folder 的仓库内相对位置共同输入 SHA-256。结果只暴露最终 content identity 与
-`content`/`host_local` identity kind，
-不得输出 remote URL 或绝对路径。无 remote 或非 Git 项目只使用 host-local identity。
+`content`/`host_local` identity kind，不得输出 remote URL 或绝对路径。无 remote 或非 Git 项目只使用 host-local identity。
 
 `inspect` 使用的能力源是固定 authority identity，不是固定项目集合。它把两个源 staging 到当前 Codex home 下的
 受管 source root，验证期望 remote identity、clean worktree 和 commit 后才替换；两个源中任何一个失败时不得把
@@ -445,40 +425,6 @@ Resolver 输出，不重复下载安装包，不要求用户新建聊天、重�
 v3 的 `consumer_activation.interactive_entry=verified` 与 `ready` 只表示安装与项目范围检查通过。兼容保留的
 `reload_required`、`available_next_task`、`desktop_reload` 表示安装/检查阶段，不是会话加载观测或必须刷新的证明。
 renderer 仅展示已证层，并始终保留自动加载、自然采用与体验未证；明确检查未运行 Scout，不判断其他运行结果。
-
-`global_owner_scout_enrollment_pack_v1` 顶层精确包含：
-
-```text
-contract_version, status, display_locale, bootstrap_version, generated_at,
-portable_layer, discovery, projects, recommended_project_refs,
-current_automation_count, automation_change_count, allowed_actions,
-limitations, pack_hash
-```
-
-每个 `projects` 项精确包含：
-
-```text
-project_ref, display_name, identity_kind, content_identity_hash, host_project_ref,
-discovered, accessible, activity, activity_coverage, eligibility,
-eligibility_reason, enrollment_status, existing_automation_ref,
-recommended_action, recommendation_reason
-```
-
-推荐只允许 `migrate_enabled`、`enable`、`trial`、`defer`、`exclude`、`keep`、`blocked`。`按建议启用`只消费
-已证明 `active + eligible` 的 `enable` 与 `migrate_enabled`；`trial` 必须点名确认。Enrollment Pack 项目数必须
-与 Desktop 枚举数守恒，且 `automation_change_count=0`；确认前自动化配置与 Host Profile 字节均不得变化。
-
-`global_owner_scout_host_profile_v1` 顶层精确包含
-`contract_version, profile_version, updated_at, scout_skill_version, entries, profile_hash`。每个 entry 精确包含：
-
-```text
-content_identity_hash, host_project_ref, automation_ref, status,
-cadence, time_slot, last_verified_at
-```
-
-`status` 只允许 `enabled`、`deferred`、`excluded`。Profile 不保存路径、remote、任务、证据、候选、卡片正文、
-Owner 内容或跨主机租约。自动化调和全部成功后才原子替换 Profile；任一任务更新失败必须恢复本轮已修改任务并
-保持旧 Profile。
 
 ### 用户主动触发入口
 
@@ -720,21 +666,17 @@ Project Card 数必须等于 Review Pack 卡数。每个可确认卡还必须包
 
 活动 Skill 使用可用 Python 3、`-B` 和绝对 dispatcher 路径，项目检查显式传入 `--project-root`；dispatcher 复用
 validator、Owner resolver、renderer、visible verifier 与 delivery 实现。确定性 renderer 只接受通过 validator 的
-Review Pack，使用 `scout.py render-review --surface interactive|scheduled` 并通过 stdin 输入完整对象；禁止动态
-import、直接猜选相邻 helper 或 renderer 失败后的模型手工重写。它按固定顺序生成 Markdown：中文结果状态、未执行规则变更的说明与覆盖/确认限制、
-仅计算非空动作集合的中文决策索引、无需处理的已有覆盖索引、全部完整卡片、E1 与 Session/模型覆盖技术附录、简短校验回执。每张卡先显示
-项目事件、用户成本、建议范围、一份准确 When/Do/Skip、具体 before/after 和全部可选动作，再显示核对依据。
+Review Pack，使用 `scout.py render-review --surface interactive` 并通过 stdin 输入完整对象；禁止动态
+import、直接猜选相邻 helper 或 renderer 失败后的模型手工重写。它按固定顺序生成 Markdown：中文结果状态、分点简报、工程全貌（分组 Mermaid 图、关键路径、核心组件、覆盖边界及折叠的关系/矩阵明细）、未执行规则变更的说明与覆盖/确认限制、
+仅计算非空动作集合的中文决策索引、无需处理的已有覆盖索引、全部完整卡片、折叠的技术附录、简短校验回执。每张卡先显示
+项目事件、用户成本、建议范围、一份准确 When/Do/Skip、具体 before/after 和全部可选动作，再显示折叠的核对依据。
 同卡完全相同的文本用具名引用代替重复正文，独有例外、证据、前后变化与未证明事项保持可查；不做近义压缩或删除候选。
 排队或失败回执本身不构成授权。后续真实人类发送准确选集时，先恢复原文件核验，再进入 Fresh Owner/Core 预演与既有授权链；原展示状态仍保留未证。
 用户可直接复制对应动作，无需先读技术材料或理解选择标识；确认仍绑定原有精确内容与令牌，不新增模糊批准入口。
-协议状态、证据等级、Owner 关系及模型信息进入核对依据或技术附录；零候选只声明已核查范围没有合格增量。表格
-最多四列，before/after 使用两列表格；不得依赖 HTML 折叠、自定义 App UI 或图片。宿主文件预览只承载相同
-Markdown 字节，不得改写内容或成为新的语义层。默认
-最终回执不显示原始 JSON。报告仅在技术附录的单个折叠块保留现有 `rule_revision_bundle_v2`，供准确恢复；不把项目 Pack 或其他原始 JSON 倾倒给用户。renderer 回执包含 surface、可见正文 SHA-256、Project Card 数、可见卡数、
-逐卡动作计数向量、动作总数和 wrapper 数。interactive 的 wrapper 必须为零且不能使用“今日需要判断”的模式标题；
-正文允许说明 Scheduled、Inbox 或历史计数的未验范围。scheduled 必须生成唯一且最后一个 Inbox wrapper。只读
-`scout.py verify-visible --surface ...` 校验 renderer 或 artifact 的正文 hash、卡片和动作守恒、surface-specific
-wrapper 数量、恢复块之外无原始 JSON 和无手工尾注；它不证明实际用户 final。`degraded` 仍显示有独立正式证据的卡；
+协议状态、证据等级、Owner 关系及模型信息进入折叠的核对依据或技术附录；零候选只声明已核查范围没有合格增量。
+默认最终回执不显示原始 JSON。报告仅在技术附录的单个折叠块保留现有 `rule_revision_bundle_v2`，供准确恢复；不把项目 Pack 或其他原始 JSON 倾倒给用户。renderer 回执包含 `surface=interactive`、可见正文 SHA-256、Project Card 数、可见卡数、
+逐卡动作计数向量、动作总数和 `wrapper_count=0`（禁止出现 `今日需要判断` 或已退役的 `::inbox-item` 包装）。只读
+`scout.py verify-visible --surface interactive` 校验 renderer 或 artifact 的正文 hash、卡片和动作守恒、零 wrapper、恢复块之外无原始 JSON 和无手工尾注；它不证明实际用户 final。`degraded` 仍显示有独立正式证据的卡；
 `failed` 显示可见失败终态，不制造空白结果。
 
 ### Interactive Delivery：`global_owner_scout_delivery_v2`
@@ -848,34 +790,15 @@ Store、常驻规则或独立更新器。正常工程任务按需选择方法，
 - 可归因到 Python helper 的字节码缓存写入仍按外部副作用失败。缓存差异本身不识别作者，`-B` 也可能读入有效缓存；
   归因、相关执行来源与项目当前性分别核实，未知项保留其影响范围，不自动认定违规或授予稳定运行资格。
   缓存清理由安装阶段负责，自动 Scout 不得自清理，也不得重置基线抹掉原观察。
-- 当前 Scheduled 宿主强制每个 automation 读取并更新自身 memory，并在最终答复末尾追加一个 Inbox directive。
-  二者是宿主控制面 wrapper，不是 Scout 证据、候选 Inbox 或去重状态。memory 只允许记录运行时间、覆盖/终态、
-  卡片数量或 hash、只读/parity 结果；不得记录原始证据、卡片正文、候选语义或去重判断。确定性 Review Pack 与
-  校验回执仍是完整人工审阅内容，单个 Inbox directive 仅负责让该任务在 Scheduled 中可见。普通 worktree 前向
-  测试不读写 automation memory；`host_automation_memory_read/updated` 必须同为 true 或同为 false，且始终不得作为证据。
-- 若更高层运行时要求执行后置 Agent Memory 审计，该审计保持静默并复用已渲染的卡片与校验回执作为终态；不得
-  调用独立 `agent-memory` Skill、追加第二条 memory 状态、proposal 或治理回执。interactive 默认不打开文件；仅在用户要求打开时，
-  预先准备各结果回执，再调用一次宿主预览并返回对应结果。scheduled 继续使用可见输出 verifier 和唯一末尾 Inbox wrapper。
+- 交互运行保持 `host_automation_memory_read=false`、`host_automation_memory_updated=false`、`automation_memory_used_as_evidence=false`（保留既有字段以维持 Project v5–v8 线格式兼容）。
+- 若更高层运行时要求执行后置 Agent Memory 审计，该审计保持静默并复用已渲染的卡片与校验回执作为终态；不得调用独立 `agent-memory` Skill 或追加第二条 memory 状态。interactive 默认不打开文件；仅在用户要求打开时预先准备各结果回执，再调用一次宿主预览并返回对应结果。
 - 活跃原工作区的并发变化只记录为当前隔离快照之外的限制；稳定隔离快照中的卡不得因此整体失效。
-- 2026-08-11 的三个真实 v5.1 Scheduled 运行及最小 automation-source probe 证明本主机原生任务索引未取得终态。
-  每个 Host Enrollment 保持 `0/14`，自动化保持 `PAUSED`；普通 worktree 前向测试不再拥有恢复权。只有新的真实
-  automation-source canary 在外部 180 秒观察预算内取得终态后，才可恢复一个 当前已发布 Skill 的项目 canary；
-  在 14 次有效运行期间必须显式请求
-  `gpt-5.6-sol` 与 `medium` reasoning，并记录请求值、
-  宿主可见的实际值和 telemetry 可用性。只有 request 不能证明实际模型；不可观测时诚实标记 `request_only`，
-  但不得仅因此把具备 `complete/bounded` Session 覆盖的运行降级。Speed/service
-  tier 不进入 `model_observation`，不作为有效运行门禁，并继承本机 Codex 当前配置。
-- 每个 Host Enrollment 独立累计 14 次有效运行；离线、失败、`degraded` 和无效结果不计数。同一项目连续三次仅因 Session
-  索引不可用而降级时暂停该项目并显示能力阻断。第 14 次后只能产生降频决策卡。
+- Scheduled Scout（`rolling_72h`、`::inbox-item`、`apply_enrollment`）已按 [ADR 0084](../decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md) 正式退役（`v0.7.7` 留作历史回看锚点）。
 - 文件写入只能声明 `instruction_deployed`；至少两个项目的新自然任务采用前，必须同时声明
   `adoption_unproven`。撤销后的新任务不再采用，才证明撤销行为。
 
 状态声明固定使用以下证据阶梯，禁止跨级：`designed -> implemented -> installed -> production_proven ->
-longitudinally_effective`，并按入口分别报告。Fresh 反例已撤销旧的三个 inline canary 交付层证明；当前必须报告
-`interactive_project_scout=production_unproven`，直到当前安装入口的真实体验被观察；技术交付与排队展示分别报告；`scheduled_project_scout=production_blocked / PAUSED / 0 of
-14`，`owner_continuity=adoption_unproven`；上述 Scheduled 状态与日常交互式复盘及 Core 验收完全解耦，不会阻断交互式使用。跨设备冷启动只有空 profile 与受管源契约验收时必须报告
-`cross_host_bootstrap=implementation_verified / production_unproven`，直到真实第二台设备完成首次加载、Doctor 与
-交互 canary；不得用任一主机或入口的测试替代另一主机或入口的生产证明。
+longitudinally_effective`，并按入口分别报告。当前必须报告 `interactive_project_scout=production_unproven`（直至观察到当前安装入口的真实日常体验）、`scheduled_project_scout=retired (ADR 0084)`、`owner_continuity=adoption_unproven`。跨设备冷启动只有空 profile 与受管源契约验收时必须报告 `cross_host_bootstrap=implementation_verified / production_unproven`，直到真实第二台设备完成首次加载与部署回读。
 
 真实入口采用绑定实际安装 Skill version/content identity；源码 presence 不等于采用。旧五场景自动投影记录不用于
 当前机制资格。技术回归验证本次受影响路径，真实显示、理解和自然采用由后续正常使用取证；不新增测试聊天或人工配合。

@@ -256,9 +256,24 @@ class HighFidelityReplayAndMalformedNativeTests(unittest.TestCase):
     def test_2026_11_04_replay_collapsed_edges_brief_order_and_verify_final(self) -> None:
         # 1) HTML collapsed group retains descendant edges via projectRelations
         html = (ROOT / "skills" / "global-owner-scout" / "assets" / "project-map.html").read_text(encoding="utf-8")
-        self.assertIn("function projectRelations(visible,relations)", html)
+        self.assertIn("function projectRelations(", html)
         self.assertIn("groups.get(key).edges.push(r)", html)
         if shutil.which("node"):
+            start_idx = html.index("function projectRelations(")
+            depth = 0
+            end_idx = start_idx
+            started = False
+            for pos in range(start_idx, len(html)):
+                ch = html[pos]
+                if ch == "{":
+                    depth += 1
+                    started = True
+                elif ch == "}":
+                    depth -= 1
+                    if started and depth == 0:
+                        end_idx = pos + 1
+                        break
+            project_relations_src = html[start_idx:end_idx]
             snippet = (
                 "const nodeMap = new Map(["
                 "['root', {id:'root', parents:[]}],"
@@ -267,11 +282,10 @@ class HighFidelityReplayAndMalformedNativeTests(unittest.TestCase):
                 "['c1', {id:'c1', parents:['g1']}],"
                 "['c2', {id:'c2', parents:['g2']}]"
                 "]);"
-                "const node = id => nodeMap.get(id);"
-                + "function projectRelations(visible,relations){"
-                + html.split("function projectRelations(visible,relations){", 1)[1].split("function groupDetails", 1)[0]
-                + "const groups = projectRelations([node('g1'), node('g2')], [{id:'e1', from:'c1', to:'c2', type:'handoff', kind:'handoff'}]);"
-                + "console.log(JSON.stringify(groups));"
+                "const node = id => nodeMap.get(id);\n"
+                + project_relations_src
+                + "\nconst groups = projectRelations([node('g1'), node('g2')], [{id:'e1', from:'c1', to:'c2', type:'handoff', kind:'handoff'}]);"
+                + "\nconsole.log(JSON.stringify(groups));"
             )
             run = subprocess.run(
                 [shutil.which("node"), "-e", snippet],

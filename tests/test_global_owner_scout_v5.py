@@ -48,10 +48,10 @@ class GlobalOwnerScoutV55Tests(unittest.TestCase):
         cls.managed_sources = load_module("workstation_managed_sources", MANAGED_SOURCES)
         sys.path.insert(0, str(SCOUT_SCRIPTS))
         try:
-            cls.scout_validator = load_module(
-                "scout_validator_v55",
-                SCOUT_VALIDATOR,
-            )
+            cls.scout_validator = load_module("scout_validator_v55", SCOUT_VALIDATOR)
+            cls.scout_renderer = load_module("scout_renderer_v55", SCOUT_RENDERER)
+            cls.scout_visible = load_module("scout_visible_v55", SCOUT_VISIBLE_VERIFIER)
+            cls.scout_delivery = load_module("scout_delivery_v55", SCOUT_DELIVERY)
         finally:
             sys.path.pop(0)
 
@@ -976,7 +976,7 @@ class GlobalOwnerScoutV55Tests(unittest.TestCase):
         )
         self.assertNotEqual(0, res_pack.returncode)
         res_render = subprocess.run(
-            [sys.executable, "-B", str(SCOUT_RENDERER), "--surface", "scheduled"],
+            [sys.executable, "-B", str(SCOUT_RENDERER), "--surface", "interactive"],
             input=legacy_pack,
             capture_output=True,
             text=True,
@@ -1085,16 +1085,20 @@ class GlobalOwnerScoutV55Tests(unittest.TestCase):
                 self.bootstrap.install_skill(source, alias)
             self.assertEqual("preserve", marker.read_text(encoding="utf-8"))
 
-    def test_v5_prompt_has_no_fixed_binding(self) -> None:
-        prompt = (
-            "Use $global-owner-scout in project_scout mode for the current bound project; rolling 72 hours; "
-            f"Skill {self.managed_sources.SCOUT_VERSION}; global_owner_scout_project_v7; global_owner_scout_review_pack_v8; "
-            "gpt-5.6-sol; medium; read-only."
+    def test_enrollment_retires_scheduled_subcommands_while_preserving_identity_and_install(self) -> None:
+        for removed in ("validate_pack", "render_pack", "validate_profile", "write_profile", "validate_prompt"):
+            self.assertFalse(hasattr(self.bootstrap, removed), removed)
+        self.assertTrue(hasattr(self.bootstrap, "inspect_project"))
+        self.assertTrue(hasattr(self.bootstrap, "install_skill"))
+        self.assertTrue(hasattr(self.bootstrap, "tree_hash"))
+        proc = subprocess.run(
+            [sys.executable, "-B", str(BOOTSTRAP), "self-test"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
         )
-        self.bootstrap.validate_prompt(prompt)
-        for forbidden in ("project_key=fixed", "projectId=abc", r"C:\\repo\\project"):
-            with self.assertRaises(self.bootstrap.ContractError):
-                self.bootstrap.validate_prompt(forbidden)
+        self.assertEqual("ok", json.loads(proc.stdout)["status"])
 
     def test_active_skill_source_has_no_historical_project_allowlist(self) -> None:
         historical_names = ("pdg-multi-level-partition-infra", "feishu-agent-lab")
@@ -1105,37 +1109,26 @@ class GlobalOwnerScoutV55Tests(unittest.TestCase):
             for name in historical_names:
                 self.assertNotIn(name, text, f"fixed project name leaked into {path}")
 
-    def _review_pack_json(self, card_count: int, *, surface: str = "interactive") -> str:
+    def _review_pack_json(self, card_count: int) -> str:
         status = "no_material_delta" if card_count == 0 else "ok"
-        window_kind = "rolling_72h" if surface == "scheduled" else "manual_30d"
-        code = (
-            "import json,sys; sys.stdout.reconfigure(encoding='utf-8'); "
-            "sys.path.insert(0,sys.argv[1]); import validate_output as v; "
-            "project=v.valid_project(status=sys.argv[2],card_count=int(sys.argv[3]),window_kind=sys.argv[4]); "
-            "print(json.dumps(v.valid_review_pack(project),ensure_ascii=False))"
-        )
-        return subprocess.run(
-            [sys.executable, "-B", "-c", code, str(SCOUT_SCRIPTS), status, str(card_count), window_kind],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout
+        project = self.scout_validator.valid_project(status=status, card_count=card_count, window_kind="manual_30d")
+        return json.dumps(self.scout_validator.valid_review_pack(project), ensure_ascii=False)
 
-    def test_direct_renderer_and_visible_verifier_conserve_both_surfaces(self) -> None:
-        for surface in ("interactive", "scheduled"):
-            for count in (0, 1, 3, 24):
+    def test_direct_renderer_and_visible_verifier_conserve_interactive_surface(self) -> None:
+        for count in (0, 1, 3, 24):
+            raw_pack = self._review_pack_json(count)
+            if count == 1:
                 rendered = subprocess.run(
-                    [sys.executable, "-B", str(SCOUT_RENDERER), "--surface", surface],
+                    [sys.executable, "-B", str(SCOUT_RENDERER), "--surface", "interactive"],
                     cwd=SCOUT_SCRIPTS,
-                    input=self._review_pack_json(count, surface=surface),
+                    input=raw_pack,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
                     check=True,
                 ).stdout
                 verified = subprocess.run(
-                    [sys.executable, "-B", str(SCOUT_VISIBLE_VERIFIER), "--surface", surface],
+                    [sys.executable, "-B", str(SCOUT_VISIBLE_VERIFIER), "--surface", "interactive"],
                     cwd=SCOUT_SCRIPTS,
                     input=rendered,
                     capture_output=True,
@@ -1144,21 +1137,30 @@ class GlobalOwnerScoutV55Tests(unittest.TestCase):
                     check=True,
                 )
                 receipt = json.loads(verified.stdout)
-                self.assertEqual(count, receipt["project_cards"])
-                self.assertEqual(count, receipt["visible_cards"])
-                self.assertEqual(count, len(receipt["visible_action_counts"]))
-                self.assertEqual(receipt["visible_actions"], sum(receipt["visible_action_counts"]))
-                self.assertEqual(1 if count > 1 else 0, receipt["bundle_action_count"])
-                self.assertEqual(1 if surface == "scheduled" else 0, receipt["wrapper_count"])
-                if surface == "interactive":
-                    self.assertNotIn("::inbox-item{", rendered)
-                    self.assertNotIn("今日需要判断", rendered)
-                    self.assertNotIn("14 次", rendered)
-                else:
-                    self.assertEqual(1, rendered.count("::inbox-item{"))
-                if count > 1:
-                    self.assertIn("一次确认多张", rendered)
-                    self.assertIn("全部成功，或整包零写入", rendered)
+            else:
+                rendered = self.scout_renderer.render_review_pack(json.loads(raw_pack), surface="interactive")
+                receipt = self.scout_visible.verify_visible_output(rendered, surface="interactive")
+            self.assertEqual(count, receipt["project_cards"])
+            self.assertEqual(count, receipt["visible_cards"])
+            self.assertEqual(count, len(receipt["visible_action_counts"]))
+            self.assertEqual(receipt["visible_actions"], sum(receipt["visible_action_counts"]))
+            self.assertEqual(1 if count > 1 else 0, receipt["bundle_action_count"])
+            self.assertEqual(0, receipt["wrapper_count"])
+            self.assertNotIn("::inbox-item{", rendered)
+            self.assertNotIn("今日需要判断", rendered)
+            self.assertNotIn("14 次", rendered)
+            if count > 1:
+                self.assertIn("一次确认多张", rendered)
+                self.assertIn("全部成功，或整包零写入", rendered)
+        retired_render = subprocess.run(
+            [sys.executable, "-B", str(SCOUT_RENDERER), "--surface", "scheduled"],
+            cwd=SCOUT_SCRIPTS,
+            input=self._review_pack_json(1),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertNotEqual(0, retired_render.returncode)
 
     def test_card_exact_references_preserve_rules_and_distinct_exceptions(self) -> None:
         validator = self.scout_validator
@@ -1887,137 +1889,78 @@ class GlobalOwnerScoutV55Tests(unittest.TestCase):
             project.mkdir()
             output.mkdir()
             for count in (0, 1, 3, 6, 7, 8, 24):
-                manifest_result = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(SCOUT_DELIVERY),
-                        "--artifact-dir",
-                        str(output),
-                        "--protected-root",
-                        str(project),
-                    ],
-                    cwd=SCOUT_SCRIPTS,
-                    input=self._review_pack_json(count),
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=True,
-                )
-                manifest = json.loads(manifest_result.stdout)
-                artifact = output / manifest["artifact_name"]
+                raw_pack = self._review_pack_json(count)
+                if count == 1:
+                    manifest_result = subprocess.run(
+                        [sys.executable, "-B", str(SCOUT_DELIVERY), "--artifact-dir", str(output), "--protected-root", str(project)],
+                        cwd=SCOUT_SCRIPTS, input=raw_pack, capture_output=True, text=True, encoding="utf-8", check=True,
+                    )
+                    manifest = json.loads(manifest_result.stdout)
+                    artifact = output / manifest["artifact_name"]
+                else:
+                    manifest, artifact = self.scout_delivery.prepare_delivery(
+                        json.loads(raw_pack), artifact_dir=output, protected_roots=[project],
+                    )
                 self.assertTrue(artifact.is_file())
                 self.assertEqual(count, manifest["project_cards"])
                 self.assertEqual(count, manifest["visible_cards"])
                 self.assertEqual(artifact.stat().st_size, manifest["artifact_bytes"])
 
-                receipt_result = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(SCOUT_DELIVERY),
-                        "--render-receipt",
-                        "open_succeeded",
-                        "--artifact-path",
-                        str(artifact),
-                        "--artifact-root",
-                        str(output),
-                    ],
-                    cwd=SCOUT_SCRIPTS,
-                    input=json.dumps(manifest, ensure_ascii=False),
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=True,
-                )
-                observed_result = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(SCOUT_DELIVERY),
-                        "--verify-final",
-                        "--artifact-root",
-                        str(output),
-                    ],
-                    cwd=SCOUT_SCRIPTS,
-                    input=receipt_result.stdout,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=True,
-                )
-                observed = json.loads(observed_result.stdout)
+                if count == 1:
+                    receipt_text = subprocess.run(
+                        [sys.executable, "-B", str(SCOUT_DELIVERY), "--render-receipt", "open_succeeded",
+                         "--artifact-path", str(artifact), "--artifact-root", str(output)],
+                        cwd=SCOUT_SCRIPTS, input=json.dumps(manifest, ensure_ascii=False),
+                        capture_output=True, text=True, encoding="utf-8", check=True,
+                    ).stdout
+                    observed = json.loads(subprocess.run(
+                        [sys.executable, "-B", str(SCOUT_DELIVERY), "--verify-final", "--artifact-root", str(output)],
+                        cwd=SCOUT_SCRIPTS, input=receipt_text, capture_output=True, text=True, encoding="utf-8", check=True,
+                    ).stdout)
+                else:
+                    receipt_text = self.scout_delivery.render_delivery_receipt(
+                        manifest, artifact_path=artifact, artifact_root=output, outcome="open_succeeded",
+                    )
+                    observed = self.scout_delivery.verify_final_receipt(receipt_text, artifact_root=output)
                 self.assertEqual("artifact_verified", observed["status"])
                 self.assertEqual(count, observed["visible_cards"])
                 self.assertFalse(observed["confirmation_eligible"])
-                self.assertIn("现有规则未改变", receipt_result.stdout)
-                self.assertNotIn("artifact_bytes=", receipt_result.stdout)
-                self.assertNotIn("visible_cards=", receipt_result.stdout)
+                self.assertIn("现有规则未改变", receipt_text)
+                self.assertNotIn("artifact_bytes=", receipt_text)
+                self.assertNotIn("visible_cards=", receipt_text)
                 for field in ("delivery_manifest_sha256", "artifact_sha256", "artifact_bytes", "visible_actions"):
                     self.assertEqual(manifest[field], observed[field])
 
-                queued_result = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(SCOUT_DELIVERY),
-                        "--render-receipt",
-                        "open_queued",
-                        "--artifact-path",
-                        str(artifact),
-                        "--artifact-root",
-                        str(output),
-                    ],
-                    cwd=SCOUT_SCRIPTS,
-                    input=json.dumps(manifest, ensure_ascii=False),
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=True,
-                )
-                pending_result = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(SCOUT_DELIVERY),
-                        "--verify-final",
-                        "--artifact-root",
-                        str(output),
-                    ],
-                    cwd=SCOUT_SCRIPTS,
-                    input=queued_result.stdout,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=True,
-                )
-                pending = json.loads(pending_result.stdout)
+                if count == 1:
+                    queued_text = subprocess.run(
+                        [sys.executable, "-B", str(SCOUT_DELIVERY), "--render-receipt", "open_queued",
+                         "--artifact-path", str(artifact), "--artifact-root", str(output)],
+                        cwd=SCOUT_SCRIPTS, input=json.dumps(manifest, ensure_ascii=False),
+                        capture_output=True, text=True, encoding="utf-8", check=True,
+                    ).stdout
+                    pending = json.loads(subprocess.run(
+                        [sys.executable, "-B", str(SCOUT_DELIVERY), "--verify-final", "--artifact-root", str(output)],
+                        cwd=SCOUT_SCRIPTS, input=queued_text, capture_output=True, text=True, encoding="utf-8", check=True,
+                    ).stdout)
+                    host_enveloped = json.loads(subprocess.run(
+                        [sys.executable, "-B", str(SCOUT_DELIVERY), "--verify-final", "--artifact-root", str(output)],
+                        cwd=SCOUT_SCRIPTS, input=queued_text + "\n", capture_output=True, text=True, encoding="utf-8", check=True,
+                    ).stdout)
+                else:
+                    queued_text = self.scout_delivery.render_delivery_receipt(
+                        manifest, artifact_path=artifact, artifact_root=output, outcome="open_queued",
+                    )
+                    pending = self.scout_delivery.verify_final_receipt(queued_text, artifact_root=output)
+                    host_enveloped = self.scout_delivery.verify_final_receipt(queued_text + "\n", artifact_root=output)
                 self.assertEqual("artifact_verified", pending["status"])
                 self.assertEqual(count, pending["visible_cards"])
                 self.assertFalse(pending["confirmation_eligible"])
                 self.assertEqual(manifest, pending["manifest"])
-                self.assertIn("打开请求仍在排队", queued_result.stdout)
-                self.assertIn("无需重复复盘", queued_result.stdout)
+                self.assertIn("打开请求仍在排队", queued_text)
+                self.assertIn("无需重复复盘", queued_text)
                 if count:
                     self.assertIn("排队不证明你已看到内容", artifact.read_text(encoding="utf-8"))
-
-                host_enveloped_result = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(SCOUT_DELIVERY),
-                        "--verify-final",
-                        "--artifact-root",
-                        str(output),
-                    ],
-                    cwd=SCOUT_SCRIPTS,
-                    input=queued_result.stdout + "\n",
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=True,
-                )
-                self.assertEqual(pending, json.loads(host_enveloped_result.stdout))
+                self.assertEqual(pending, host_enveloped)
 
     def test_task_artifact_delivery_rejects_project_root_and_tampering(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -2334,8 +2277,7 @@ class GlobalOwnerScoutV55Tests(unittest.TestCase):
         self.assertIn("global_owner_scout_terminal_v1", combined)
         self.assertIn("global_owner_scout_preflight_v1", combined)
         self.assertIn("scripts/scout.py", combined)
-        self.assertIn("automation-source canary", combined)
-        self.assertIn("production_blocked", combined)
+        self.assertIn("ADR 0084", combined)
         self.assertIn("$global-owner-scout 复盘当前项目", combined)
         self.assertIn("interactive_project_scout", combined)
         self.assertIn("冷启动", combined)

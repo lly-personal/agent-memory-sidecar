@@ -546,12 +546,23 @@ class ScoutProjectMapTests(unittest.TestCase):
         pack['review_pack_hash'] = v.review_pack_hash(pack)
         rendered = render_review_pack(pack, surface='interactive')
         self.assertIn('```mermaid\nflowchart LR\n', rendered)
-        self.assertNotIn('用户["入口"]|<x>', rendered.split('```mermaid', 1)[1].split('```', 1)[0])
+        mermaid_block = rendered.split('```mermaid', 1)[1].split('```', 1)[0]
+        self.assertNotIn('用户["入口"]|<x>', mermaid_block)
+        self.assertIn('subgraph n0[', mermaid_block)
+        self.assertIn('<details>\n<summary>展开关系明细与能力环境矩阵</summary>', rendered)
+        self.assertIn('<details>\n<summary>展开协议状态、证据来源与发现去向</summary>', rendered)
+        self.assertIn('关键交接：\n- ', rendered)
         self.assertEqual('ok', verify_visible_output(rendered, surface='interactive')['status'])
+
+        inspect_rendered = render_review_pack(map_pack('inspect'), surface='interactive')
+        self.assertNotIn('可选择总览、路径或矩阵', inspect_rendered)
+        self.assertEqual('ok', verify_visible_output(inspect_rendered, surface='interactive')['status'])
 
         rule_pack = v.valid_review_pack(v.valid_project(card_count=1))
         rendered_rule = render_review_pack(rule_pack, surface='interactive')
         self.assertIn('<details>\n<summary>展开完整核对依据</summary>\n\n### 完整核对依据', rendered_rule)
+        for leaked in ('Rule Projection', '当前 global owner 关系', '- Before：', '- After：', '- Unchanged：'):
+            self.assertNotIn(leaked, rendered_rule)
         self.assertEqual('ok', verify_visible_output(rendered_rule, surface='interactive')['status'])
 
     def test_zero_card_host_branching_causal_brief_and_single_visual_render(self):

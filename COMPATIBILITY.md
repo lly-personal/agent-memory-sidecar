@@ -2,6 +2,7 @@
 
 | Release lane | Core | Plugin | Bootstrap | Scout | Review Pack | Python |
 |---|---:|---:|---:|---:|---:|---|
+| v0.8.0 | 0.8.0 | 1.13.0 | 2.7.0 | 5.21.0 | v8 | 3.11–3.13 |
 | v0.7.7 | 0.7.7 | 1.12.7 | 2.6.4 | 5.20.4 | v8 | 3.11–3.13 |
 | v0.7.6 | 0.7.6 | 1.12.6 | 2.6.3 | 5.20.3 | v8 | 3.11–3.13 |
 | v0.7.5 | 0.7.5 | 1.12.5 | 2.6.2 | 5.20.2 | v8 | 3.11–3.13 |
@@ -190,4 +191,5 @@ Core 0.7.3 closes post-delivery peer-review findings from `v0.7.2`: restricts `d
 | **Level 3** | Rule approval & `AGENTS.md` mutation | Active (Core CLI + Hooks; `$CODEX_HOME/skills/agent-memory`) | **Blocked pending ADR** | **Blocked pending ADR** | **Blocked pending ADR** |
 
 - **Mandatory ADR Gate before Level 3 for Pi / Claude Code / Antigravity**: No non-Codex rule-write path, proposal/confirm store, or confirmation Hook may be introduced until a new accepted ADR defines an unforgeable host-native confirmation primitive bound to runtime identity. Keyword/natural-language matching or model self-reporting is explicitly forbidden.
-- **Scheduled Decoupling**: Scheduled automation remains `PAUSED / 0 of 14` and is decoupled from daily interactive Scout or Core acceptance.
+- **Scheduled Retirement (ADR 0084)**: Scheduled automation (`rolling_72h`, `::inbox-item`, `apply_enrollment`, `global_owner_scout_enrollment_pack_v1`, `global_owner_scout_host_profile_v1`) is formally retired in `v0.8.0` (`v0.7.7` remains the immutable historical anchor).
+- **Pre-Release Anti-Overfitting Gate (ADR 0084)**: User- or Agent-facing Skill/prompt/presentation changes require pre-tag old-vs-new isolated A/B + unseen-repo + ordinary-task counterfactual + cross-family blind review before immutable tagging (engineering gate only; never substitutes for `VERIFIED_NATURAL`).

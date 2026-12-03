@@ -435,15 +435,14 @@ class RulePreviewTests(unittest.TestCase):
         with self.assertRaises(self.validator.ContractError):
             self.delivery.verify_final_receipt(receipt, artifact_root=output)
 
-    def test_scheduled_and_legacy_report_recovery_preserve_evidence_boundary(self) -> None:
-        pack = self.validator.valid_review_pack(self.validator.valid_project(window_kind="rolling_72h"))
-        rendered = self.renderer.render_review_pack(pack, surface="scheduled")
-        result = self.visible.verify_visible_output(rendered, surface="scheduled")
-        self.assertEqual(result["recovery_bundle"], self.validator.review_bundle(pack))
-        legacy = self.visible.replace_body_and_hash(rendered, lambda body: self.visible.RECOVERY_BLOCK_RE.sub("", body))
-        self.assertIsNone(self.visible.verify_visible_output(legacy, surface="scheduled")["recovery_bundle"])
+    def test_legacy_interactive_report_recovery_and_retired_scheduled_boundary(self) -> None:
+        retired = self.validator.valid_project(window_kind="rolling_72h")
+        with self.assertRaises(self.validator.ContractError):
+            self.validator.validate_project(retired)
         pack = self.validator.valid_review_pack(self.validator.valid_project(card_count=1))
         rendered = self.renderer.render_review_pack(pack, surface="interactive")
+        result = self.visible.verify_visible_output(rendered, surface="interactive")
+        self.assertEqual(result["recovery_bundle"], self.validator.review_bundle(pack))
         legacy = self.visible.replace_body_and_hash(rendered, lambda body: self.visible.RECOVERY_BLOCK_RE.sub("", body))
         artifact = self.root / f"global-owner-scout-review-pack-{pack['review_pack_hash'][:16]}.md"
         self.delivery.write_immutable_artifact(artifact, legacy.encode("utf-8"))

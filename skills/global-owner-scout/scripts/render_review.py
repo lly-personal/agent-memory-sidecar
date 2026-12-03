@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a validated Global Owner Scout 5.20.4 Review Pack as deterministic Chinese Markdown."""
+"""Render a validated Global Owner Scout 5.21.0 Review Pack as deterministic Chinese Markdown."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ SCOPE_LABELS = {
     "global_agents": "所有适用项目的后续任务",
     "no_persistence": "仅供本次参考",
 }
-SURFACES = {"interactive", "scheduled"}
+SURFACES = {"interactive"}
 RECOVERY_BLOCK_START = "<details>\n<summary>恢复准确选择（不代表授权或当前可写）</summary>\n\n```text\n"
 RECOVERY_BLOCK_END = "\n```\n\n</details>"
 BRIEF_START = "<!-- scout:brief:start -->\n"
@@ -95,14 +95,15 @@ def render_conversation_brief(pack: dict[str, Any]) -> str:
                 else:
                     step_desc = detail
                 handoffs.append(f"{nodes[edge['source']]} → {nodes[edge['target']]}（{step_desc}）")
+            handoff_block = (["关键交接：\n" + "\n".join(f"- {item}" for item in handoffs)] if handoffs else [])
             overview.extend([
                 j['label'] + '：' + ' → '.join(chain) + '。' + j['outcome'],
-                *(["关键交接：" + "；".join(handoffs)] if handoffs else []),
+                *handoff_block,
                 '异常与恢复：' + j['recovery'],
             ])
     if project.get('purpose') == 'inspect':
         return '\n\n'.join([*overview,
-            '本次只查看当前设计，未执行近期协作复盘或规则预演。可选择总览、路径或矩阵，围绕具体环节继续讨论。'])
+            '本次只查看当前设计，未执行近期协作复盘或规则预演。可直接点名具体组件、交接或路径继续讨论。'])
     if pack["status"] in {"failed", "output_budget_exceeded"}:
         return f"本次复盘未完成：{STATUS_LABELS[pack['status']]}。这不表示没有增量；现有规则未改变，本次没有可推进建议。具体失败与未覆盖范围保留在完整依据中。"
     cards = {card["project_claim_hash"]: card for card in pack["project_result"]["project_cards"]}
@@ -153,20 +154,6 @@ def render_conversation_brief(pack: dict[str, Any]) -> str:
 
 def visible_body_sha256(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
-
-
-def inbox_wrapper(pack: dict[str, Any]) -> str:
-    count = sum(bool(card["allowed_actions"]) for card in pack["review_cards"])
-    if pack["status"] in {"failed", "output_budget_exceeded"}:
-        title = "Owner Scout：运行失败"
-        summary = "本次没有可操作卡片，请查看完整失败终态。"
-    elif pack["status"] == "no_material_delta" or count == 0:
-        title = "Owner Scout：暂无新候选"
-        summary = "已核查范围内暂无新建议；未覆盖部分仍未知。"
-    else:
-        title = f"Owner Scout：{count} 项待判断"
-        summary = "请在当前任务中审阅完整中文依据；可单选或一次选择多张可确认卡。"
-    return f'::inbox-item{{title="{title}" summary="{summary}"}}'
 
 
 def bullet_lines(items: Iterable[str], *, prefix: str = "- ") -> list[str]:
@@ -340,13 +327,13 @@ def render_card(card: dict[str, Any], review: dict[str, Any], ordinal: int) -> l
             f"- 可预防行为：{fact('可预防行为', causal['preventive_behavior'])}",
             f"- 证据边界：{fact('证据边界', causal['evidence_boundary'])}",
             "",
-            "#### 从项目事实到 Rule Projection",
+            "#### 从项目事实到通用规则提炼",
             "",
             f"- 项目事实：{fact('项目事实', abstraction['project_specific'])}",
             f"- 通用行为：{fact('通用行为', abstraction['generalized_behavior'])}",
             "- 未晋升细节：",
             *bullet_lines(abstraction["removed_details"], prefix="  - "),
-            f"- Owner 理由：{card['owner_rationale']}",
+            f"- 归属理由：{card['owner_rationale']}",
             "",
             "#### 外部一手调研",
             "",
@@ -362,18 +349,18 @@ def render_card(card: dict[str, Any], review: dict[str, Any], ordinal: int) -> l
     lines.extend(
         [
             "",
-            "#### 当前 global owner 关系",
+            "#### 当前全局规范关系",
             "",
             f"- 语义关系：`{preview['global_relation']}`",
             f"- 当前表达：{preview['owner_comparison']['current']}",
             f"- 缺口：{preview['owner_comparison']['gap']}",
             "",
-            "#### 预期行为与精确 Owner 变更",
+            "#### 预期行为与精确规范变更",
             "",
             f"- 未来行为：{fact('未来行为', review['expected_behavior_change'])}",
-            f"- Before：{fact('Owner 修改前', before_after['before'])}",
-            f"- After：{fact('Owner 修改后', before_after['after'])}",
-            "- Unchanged：",
+            f"- 修改前：{fact('Owner 修改前', before_after['before'])}",
+            f"- 修改后：{fact('Owner 修改后', before_after['after'])}",
+            "- 保持不变：",
             *bullet_lines(before_after["unchanged"], prefix="  - "),
             "",
             "#### 反例、未证明事项与风险",
@@ -405,16 +392,10 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
     window = project["evidence_window"]
     proof = project["read_only_proof"]
     inspect = project.get('purpose') == 'inspect'
-    if surface == "interactive":
-        if window["kind"] != ("current" if inspect else "manual_30d"):
-            raise ContractError("interactive surface requires manual_30d")
-        if proof["host_automation_memory_read"] or proof["host_automation_memory_updated"]:
-            raise ContractError("interactive surface cannot use automation memory")
-    else:
-        if window["kind"] != "rolling_72h":
-            raise ContractError("scheduled surface requires rolling_72h")
-        if not proof["host_automation_memory_read"] or not proof["host_automation_memory_updated"]:
-            raise ContractError("scheduled surface requires its bounded automation memory wrapper")
+    if window["kind"] != ("current" if inspect else "manual_30d"):
+        raise ContractError("interactive surface requires manual_30d")
+    if proof["host_automation_memory_read"] or proof["host_automation_memory_updated"]:
+        raise ContractError("interactive surface cannot use automation memory")
     cards_by_hash = {card["project_claim_hash"]: card for card in project["project_cards"]}
     decisions = [(index, review) for index, review in enumerate(pack["review_cards"], 1) if review["allowed_actions"] or review["recommended_action"] == "discuss"]
     references = [(index, review) for index, review in enumerate(pack["review_cards"], 1) if not review["allowed_actions"] and review["recommended_action"] != "discuss"]
@@ -429,12 +410,11 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
     ]
     if inspect:
         lines = lines[:4] + ["本次查看当前工程设计；近期协作、规则确认与实际采用不在本次结论内。", ""]
-    if surface == "interactive":
-        lines.extend([BRIEF_START + render_conversation_brief(pack) + BRIEF_END, ""])
+    lines.extend([BRIEF_START + render_conversation_brief(pack) + BRIEF_END, ""])
     if project.get('project_map') is not None:
         from project_map import markdown_map
         lines.extend(markdown_map(pack, visual=visual))
-    if surface == "interactive" and any(review["selection_token"] for review in pack["review_cards"]):
+    if any(review["selection_token"] for review in pack["review_cards"]):
         lines.extend([
             "> **确认条件**：本文件没有改变规则。审阅后可回复准确选择；Agent 会先恢复本文件的完整性校验，再核对当前规则并预演。打开请求排队不证明你已看到内容，也不代替你的授权；文件或预演校验失败时不写入。",
             "",
@@ -442,15 +422,9 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
     if pack["status"] == "failed":
         pass
     elif coverage and coverage["status"] == "degraded":
-        warning = "> 近期任务读取不完整。下列建议仍有独立的工程规范、决策或验收依据；未覆盖范围见技术附录。"
-        if surface == "scheduled":
-            warning += "本次不计入 14 次有效运行。"
-        lines.extend(["> [!WARNING]", warning, ""])
+        lines.extend(["> [!WARNING]", "> 近期任务读取不完整。下列建议仍有独立的工程规范、决策或验收依据；未覆盖范围见技术附录。", ""])
     elif pack["status"] == "degraded":
-        warning = "> 部分工程资料未能完整核查。已有独立依据的建议仍可审阅；具体限制见技术附录。"
-        if surface == "scheduled":
-            warning += "本次不计入 14 次有效运行。"
-        lines.extend(["> [!WARNING]", warning, ""])
+        lines.extend(["> [!WARNING]", "> 部分工程资料未能完整核查。已有独立依据的建议仍可审阅；具体限制见技术附录。", ""])
     if pack["owner_parity"] and pack["owner_parity"]["status"] != "matched":
         lines.extend(
             [
@@ -468,8 +442,7 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
     elif pack["status"] == "output_budget_exceeded":
         lines.extend(["", "## 容量失败", "", "完整卡片无法在一次结果中无损呈现，因此整次运行失败；没有输出部分卡片。"])
     else:
-        decision_scope = "本次" if surface == "interactive" else "今日"
-        lines.extend(["", f"## {decision_scope}需要判断 {len(decisions)} 项", ""])
+        lines.extend(["", f"## 本次需要判断 {len(decisions)} 项", ""])
         lines.extend(["| # | 决策 | 推荐动作 | 证据 |", "| --- | --- | --- | --- |"])
         for index, review in decisions:
             card = cards_by_hash[review["project_claim_hash"]]
@@ -530,7 +503,10 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
             "",
             "## 技术附录",
             "",
-            f"**协议状态**：`{pack['status']}`；**Owner parity**：`{pack['owner_parity']['status'] if pack['owner_parity'] else 'not_requested'}`。",
+            "<details>",
+            "<summary>展开协议状态、证据来源与发现去向</summary>",
+            "",
+            f"**协议状态**：`{pack['status']}`；**全局规范对齐**：`{pack['owner_parity']['status'] if pack['owner_parity'] else 'not_requested'}`。",
             "",
             f"**证据窗口**：`{window['kind']}` · {window['start']} → {window['end']}  ",
             f"**模型请求**：`{model['requested_model']} + {model['requested_reasoning']}`  ",
@@ -567,6 +543,7 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
                 lines.append(f"  - 对应卡片：{'、'.join(disposition['card_ids'])}")
     else:
         lines.append("- 无。")
+    lines.extend(["", "</details>"])
 
     bundle = review_bundle(pack)
     if bundle:
@@ -580,7 +557,7 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
     action_count = sum(action_counts)
     action_counts_text = ",".join(str(count) for count in action_counts) or "none"
     bundle_action_count = 1 if len(confirmable_card_selections(pack, cards_by_hash)) > 1 else 0
-    wrapper_count = 1 if surface == "scheduled" else 0
+    wrapper_count = 0
     receipt = (
         f"校验回执：`surface={surface}`；"
         f"`review_pack_hash={pack['review_pack_hash']}`；"
@@ -592,10 +569,7 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
         f"`bundle_action_count={bundle_action_count}`；"
         f"`wrapper_count={wrapper_count}`；守恒 `passed`。"
     )
-    envelope = body + "---\n" + receipt + "\n"
-    if surface == "scheduled":
-        envelope += "\n" + inbox_wrapper(pack) + "\n"
-    return envelope
+    return body + "---\n" + receipt + "\n"
 
 
 def run_self_test() -> None:
@@ -603,33 +577,26 @@ def run_self_test() -> None:
     from verify_visible_output import RECOVERY_BLOCK_RE
 
     tests = 0
-    for surface, decision_heading, wrapper_count in (
-        ("interactive", "本次需要判断 2 项", 0),
-        ("scheduled", "今日需要判断 2 项", 1),
-    ):
-        project = valid_project(window_kind="rolling_72h") if surface == "scheduled" else valid_project()
-        rendered = render_review_pack(valid_review_pack(project), surface=surface)
-        assert rendered.count("## 决策卡 ") == 2
-        assert decision_heading in rendered and "决策摘要" in rendered
-        assert "完整核对依据" in rendered and "技术附录" in rendered
-        assert rendered.index(decision_heading) < rendered.index("## 决策卡 1") < rendered.index("技术附录")
-        assert "| 接受前 | 接受后 |" in rendered
-        assert "确认 example-project-card-1@" in rendered
-        assert "、example-project-card-2@" in rendered
-        assert "全部成功，或整包零写入" in rendered
-        assert f"surface={surface}" in rendered
-        assert "review_pack_hash=" in rendered and "visible_body_sha256=" in rendered
-        assert "visible_action_counts=5,5" in rendered and "visible_actions=10" in rendered
-        assert "bundle_action_count=1" in rendered
-        assert f"wrapper_count={wrapper_count}" in rendered
-        assert rendered.count("::inbox-item{") == wrapper_count
-        if surface == "scheduled":
-            assert rendered.rstrip().endswith("}")
-        else:
-            assert "Scheduled" not in rendered and "Inbox" not in rendered and "0/14" not in rendered
-            assert "今日需要判断" not in rendered and "14 次" not in rendered
-        assert "{\"contract_version\"" not in RECOVERY_BLOCK_RE.sub("", rendered) and "```json" not in rendered
-        tests += 1
+    project = valid_project()
+    rendered = render_review_pack(valid_review_pack(project), surface="interactive")
+    assert rendered.count("## 决策卡 ") == 2
+    assert "本次需要判断 2 项" in rendered and "决策摘要" in rendered
+    assert "完整核对依据" in rendered and "技术附录" in rendered
+    assert rendered.index("本次需要判断 2 项") < rendered.index("## 决策卡 1") < rendered.index("技术附录")
+    assert "| 接受前 | 接受后 |" in rendered
+    assert "确认 example-project-card-1@" in rendered
+    assert "、example-project-card-2@" in rendered
+    assert "全部成功，或整包零写入" in rendered
+    assert "surface=interactive" in rendered
+    assert "review_pack_hash=" in rendered and "visible_body_sha256=" in rendered
+    assert "visible_action_counts=5,5" in rendered and "visible_actions=10" in rendered
+    assert "bundle_action_count=1" in rendered
+    assert "wrapper_count=0" in rendered
+    assert "::inbox-item{" not in rendered
+    assert "Scheduled" not in rendered and "Inbox" not in rendered and "0/14" not in rendered
+    assert "今日需要判断" not in rendered and "14 次" not in rendered
+    assert "{\"contract_version\"" not in RECOVERY_BLOCK_RE.sub("", rendered) and "```json" not in rendered
+    tests += 1
 
     degraded = render_review_pack(valid_review_pack(valid_project(status="degraded", coverage="degraded", observed=False)), surface="interactive")
     assert "近期任务读取不完整" in degraded

@@ -108,11 +108,9 @@ Global Owner Scout 是用户显式触发的只读项目复盘，不是 Core 的�
 `$global-owner-scout 复盘当前项目` 后，同一任务完成预检、30 天取证、审阅文件和结果链接；默认不创建新聊天或
 worktree，用户已选的 worktree 原地沿用。前后完整项目指纹必须一致，包括未跟踪文件内容；并发变化只能按证据
 归因，不能直接指称 Scout 写入。复盘不创建 proposal token、不修改 Store、Owner、Git 或外部系统，唯一输出写入
-是当前宿主显式授予且位于项目外的不可变 artifact。Scheduled 实验保持独立暂停（`PAUSED / 0 of 14`），与日常交互式复盘及 Core 验收解耦。
+是当前宿主显式授予且位于项目外的不可变 artifact。原长期暂停的 Scheduled 实验已随 [ADR 0084](../decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md) 正式退役（`v0.7.7` 留作历史锚点），不再维护周期分支。
 
-该实验的正式激活集合由每台主机动态发现和人工确认，不由共享源携带固定项目名单。Project/global Owner、已提交
-Skill 和工程事实属于 Git 可移植层；Codex `projectId`、绝对路径、Scheduled Task、运行计数与未确认 Review Pack
-属于主机执行层。内容可移植性不得被冒充为主机激活，主机激活也不得反向成为第二行为 Owner。
+Project/global Owner、已提交 Skill 和工程事实属于 Git 可移植层；Codex `projectId`、绝对路径与未确认 Review Pack 属于主机执行层。内容可移植性不得被冒充为主机激活，主机激活也不得反向成为第二行为 Owner。
 
 Scout 从目标、质量要求与整体分工逐层追到实现、交接和演进原因；近期失败不是工程建议的唯一来源。
 工程建议可以包含多层重构、整合、替代或删除方案，按证据、收益假设、代价和反例比较，不以改动大或尚无已接受变更
@@ -152,15 +150,10 @@ integration preview，并把完整中文审阅包直接呈现给用户；用户�
    单卡是大小为一的规则包；不得循环复用 approval、
    沿用旧快照、按输入顺序解释集合或留下部分成功。
 9. **资源策略随入口分层**：交互入口使用当前任务的宿主设置，不询问或覆盖 model/thinking；可观察时记录实际值。
-   暂停的 Scheduled 实验保留其固定模型与滚动窗口，手动复盘不计入实验次数。
 10. **零背景状态**：不得增加候选 Inbox、transcript parser、长期候选数据库、后台规则 GC 或第二行为 owner。
-11. **证据不可跨级**：定时发现与文件写入不证明自然任务采用。采用和撤销必须由后续无答案泄漏的新任务验证。
-12. **可移植安装与可选激活分离**：Bootstrap 安装并验证 Skill 后，所有具备原生绑定与输出授权的 Git 工程即可由用户显式
-    触发，无需 Host Enrollment。只有用户明确要求 Scheduled 实验时才进入项目发现与 enrollment；共享 Prompt、
-    Manifest 与 Owner 不得写入固定项目名、host `projectId` 或绝对路径。
-13. **安全资格先于推荐**：Scheduled enrollment 以滚动 30 天自然任务判断 `active`，Git worktree 能力判断 `eligible`；
-    专用 Scout、测试、自动化和委派任务不计入自然活动。交互复盘沿用当前 Local 或已选 worktree；混合任务保留自然
-    工作 turns，排除复盘生成内容。来源不可证明时只能 bounded，非 Git 项目不得默认启用。
+11. **证据不可跨级**：文件写入与预发布隔离对比不证明后续日常自然任务采用。采用和撤销必须由后续无答案泄漏的新任务验证。
+12. **可移植安装即用**：Bootstrap 安装并验证 Skill 后，所有具备原生绑定与输出授权的 Git 工程即可由用户显式触发；共享 Manifest 与 Owner 不得写入固定项目名、host `projectId` 或绝对路径。
+13. **安全边界与自然任务归属**：交互复盘沿用当前 Local 或已选 worktree；专用 Scout、测试和委派任务不计入自然活动；混合任务保留自然工作 turns，排除复盘生成内容。来源不可证明时只能 bounded。
 14. **原生工具必须取得终态**：任务索引或分页调用返回运行中 cell 时，必须恢复同一 cell 直到明确终态。参数或本地
     转运错误在原授权和重试边界内可恢复时，保留失败并沿原来源与游标继续；尚未完成不是停止理由。未恢复执行、
     来源丢失与未恢复的执行中断仍失败；成功页面的内容截断不能说成原生抛错。具体覆盖分类由 L3 与 Scout 契约定义，
@@ -170,12 +163,8 @@ integration preview，并把完整中文审阅包直接呈现给用户；用户�
     交互 final 显示由同一文件校验的简明建议、链接与 compact receipt，完整证据留在文件；渲染失败不允许手写部分结果。
     默认不调用宿主打开工具，`not_requested` 只证明文件交付；按需打开排队或失败不阻断已验证内容的讨论。
     自然续问恢复对应原交付回执与当前讨论，不要求最新助手消息是回执，不重跑未变化的普查；获准维护沿现有工程链执行。
-16. **Enrollment 不等于生产激活**：用户确认 `enabled` 只授权本机配置该项目，不证明 automation 当前 Active、
-    原生任务索引可用或 Scheduled 生产链成立。恢复周期运行前必须由真实 `thread_source=automation` canary 在外部
-    验收下取得终态；普通任务、fixture、Doctor 与安装 hash 不能替代。
-17. **控制权不下放给只读 Scout**：Project Scout 只能输出证据与 Review Pack，不能修改 Host Profile 或
-    Scheduled 状态，也不能以文字宣称已暂停。自动化的创建、暂停、恢复与删除由 Bootstrap / 当前交互任务的宿主
-    激活控制面执行，并以工具调用后的实际状态复读为准。
+16. **发布前新旧隔离与反事实门禁（ADR 0084）**：面向用户或 Agent 消费的 Skill、提示或呈现变更在打不可变 Release Tag 前，须在无历史污染环境中完成旧版 vs 候选版的未见真实工程对比、普通开发反事实对照与跨家族多模型盲评；该门禁用于拦截过拟合与心智断层，不替代后续自然采用证据。
+17. **只读 Scout 不越权修改宿主状态**：Project Scout 只能输出证据与 Review Pack，不能修改项目、Owner、Store 或任何宿主自动化状态。
 18. **可移植内容不冒充主机能力**：仓库 Owner、已提交 Skill、冷启动 Anchor 与插件目录只证明远端可取得的内容；
     只有当前主机完成能力源同步、Core/global binding/Skill 物化、Doctor 后，才能声明交互入口已安装；模型自动加载与自然采用另行观察。
     当前主机 canary 不得外推为另一台机器已经具备相同能力。
@@ -212,9 +201,8 @@ integration preview，并把完整中文审阅包直接呈现给用户；用户�
     本轮原生项目清单、原生有效 Skill 清单和只读内容检查界定；范围缺失返回 bounded，启用入口缺失返回 bounded，重复启用或内容差异返回 drift；停用项不计有效入口，不得自动修改项目 checkout。
     开发用 Bootstrap/Scout 源码位于非自动发现目录，正式安装副本才作为普通任务入口；不以工程版本对齐代替入口唯一。
 
-该实验分层报告：技术实现与安装可独立交付；展示、自然发现、准确选择、后续采用及用户成本只有实际观察后才成立。
-未取得真实体验证据时保留未证，不制造更多测试聊天或要求用户配合。Scheduled 的执行源资格与暂停状态独立维护；
-不新增文件队列、候选数据库或 transcript parser。当前机制与旧入口的区别见 [ADR 0079 修订](../decisions/0079-project-session-front-door-and-scout-terminal-contract.zh.md)。
+该能力分层报告：技术实现与安装可独立交付；展示、自然发现、准确选择、后续采用及用户成本只有实际观察后才成立。
+未取得真实体验证据时保留未证，不制造更多测试聊天或要求用户配合。不新增文件队列、候选数据库或 transcript parser。当前机制与旧入口的区别见 [ADR 0079 修订](../decisions/0079-project-session-front-door-and-scout-terminal-contract.zh.md) 与 [ADR 0084](../decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md)。
 
 ## 条件可见终态
 

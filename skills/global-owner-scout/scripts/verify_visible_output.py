@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify exact Global Owner Scout 5.20.4 renderer or artifact Markdown bytes."""
+"""Verify exact Global Owner Scout 5.21.0 renderer or artifact Markdown bytes."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from validate_output import ContractError, canonical_json, selection_token
 
 HASH = r"[0-9a-f]{64}"
 RECEIPT_RE = re.compile(
-    r"^校验回执：`surface=(?P<surface>interactive|scheduled)`；"
+    r"^校验回执：`surface=(?P<surface>interactive)`；"
     rf"`review_pack_hash=(?P<pack>{HASH})`；"
     rf"`visible_body_sha256=(?P<body>{HASH})`；"
     r"`project_cards=(?P<project>\d+)`；"
@@ -31,9 +31,8 @@ RECEIPT_RE = re.compile(
     r"`visible_action_counts=(?P<action_counts>none|\d+(?:,\d+)*)`；"
     r"`visible_actions=(?P<actions>\d+)`；"
     r"`bundle_action_count=(?P<bundle_actions>[01])`；"
-    r"`wrapper_count=(?P<wrapper_count>[01])`；守恒 `passed`。$"
+    r"`wrapper_count=(?P<wrapper_count>0)`；守恒 `passed`。$"
 )
-WRAPPER_RE = re.compile(r'^::inbox-item\{title="[^"\r\n]+" summary="[^"\r\n]+"\}$')
 CARD_RE = re.compile(r"^## 决策卡 \d+：", re.MULTILINE)
 ACTION_RE = re.compile(r"^- `(?:确认|修改|留在项目|改做 Skill|忽略) [^`]+` — ", re.MULTILINE)
 BUNDLE_ACTION_RE = re.compile(
@@ -79,14 +78,14 @@ def recover_review_bundle(body: str) -> dict[str, Any] | None:
     return bundle
 
 
-def verify_visible_output(value: str, *, surface: str) -> dict[str, Any]:
-    require(surface in {"interactive", "scheduled"}, "surface must be interactive or scheduled")
+def verify_visible_output(value: str, *, surface: str = "interactive") -> dict[str, Any]:
+    require(surface == "interactive", "surface must be interactive (scheduled surface is retired)")
     text = normalized_text(value)
     require(bool(text.strip()), "visible output must not be empty")
     require("```json" not in text.lower(), "visible output contains a JSON code fence")
     require(not RAW_JSON_RE.search(RECOVERY_BLOCK_RE.sub("", text)), "visible output contains raw contract JSON")
-    expected_wrapper_count = 1 if surface == "scheduled" else 0
-    require(text.count("::inbox-item{") == expected_wrapper_count, "visible output wrapper count does not match surface")
+    expected_wrapper_count = 0
+    require(text.count("::inbox-item{") == expected_wrapper_count, "visible output must not contain retired inbox wrapper")
     require(text.count("校验回执：") == 1, "visible output must contain exactly one validation receipt")
 
     marker = "---\n校验回执："
@@ -94,23 +93,17 @@ def verify_visible_output(value: str, *, surface: str) -> dict[str, Any]:
     marker_index = text.index(marker)
     body = text[:marker_index]
     tail = text[marker_index:].rstrip("\n").split("\n")
-    expected_tail_length = 4 if surface == "scheduled" else 2
-    require(len(tail) == expected_tail_length, "receipt envelope contains manual trailing or inserted text")
+    require(len(tail) == 2, "receipt envelope contains manual trailing or inserted text")
     require(tail[0] == "---", "receipt envelope layout is invalid")
     receipt = RECEIPT_RE.fullmatch(tail[1])
     require(receipt is not None, "validation receipt is invalid")
     require(receipt.group("surface") == surface, "validation receipt surface mismatch")
     require(int(receipt.group("wrapper_count")) == expected_wrapper_count, "validation receipt wrapper count mismatch")
-    if surface == "scheduled":
-        require(tail[2] == "", "receipt envelope layout is invalid")
-        require(WRAPPER_RE.fullmatch(tail[3]) is not None, "inbox wrapper is invalid or is not final")
-        require("本次需要判断" not in body, "scheduled output contains interactive decision copy")
-    else:
-        require(not re.search(r"^## 今日需要判断 \d+ 项$", body, re.MULTILINE),
-                "interactive output contains scheduled decision structure")
-        extract_conversation_brief(body)
-        if CARD_RE.search(body):
-            require("本次需要判断" in body, "interactive output is missing interactive decision copy")
+    require(not re.search(r"^## 今日需要判断 \d+ 项$", body, re.MULTILINE),
+            "interactive output contains retired scheduled decision structure")
+    extract_conversation_brief(body)
+    if CARD_RE.search(body):
+        require("本次需要判断" in body, "interactive output is missing interactive decision copy")
 
     expected_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
     require(receipt.group("body") == expected_hash, "visible body SHA-256 mismatch")
@@ -189,16 +182,15 @@ def run_self_test() -> None:
     from validate_output import valid_project, valid_review_pack
 
     tests = 0
-    for surface in ("interactive", "scheduled"):
-        for card_count in (1, 3, 24):
-            project = valid_project(card_count=card_count, window_kind="rolling_72h" if surface == "scheduled" else "manual_30d")
-            result = verify_visible_output(
-                render_review_pack(valid_review_pack(project), surface=surface),
-                surface=surface,
-            )
-            assert result["visible_cards"] == card_count
-            assert result["wrapper_count"] == (1 if surface == "scheduled" else 0)
-            tests += 1
+    for card_count in (1, 3, 24):
+        project = valid_project(card_count=card_count, window_kind="manual_30d")
+        result = verify_visible_output(
+            render_review_pack(valid_review_pack(project), surface="interactive"),
+            surface="interactive",
+        )
+        assert result["visible_cards"] == card_count
+        assert result["wrapper_count"] == 0
+        tests += 1
 
     no_delta = render_review_pack(valid_review_pack(valid_project(status="no_material_delta", card_count=0)), surface="interactive")
     assert verify_visible_output(no_delta, surface="interactive")["visible_cards"] == 0
@@ -253,10 +245,9 @@ def run_self_test() -> None:
     expect_invalid(one[:-40], "truncated output")
     tests += 1
 
-    scheduled = render_review_pack(valid_review_pack(valid_project(card_count=1, window_kind="rolling_72h")), surface="scheduled")
-    expect_invalid(scheduled, "scheduled output on interactive verifier", surface="interactive")
+    expect_invalid(one + '\n::inbox-item{title="retired" summary="invalid"}\n', "retired inbox wrapper", surface="interactive")
     tests += 1
-    expect_invalid(one, "interactive output on scheduled verifier", surface="scheduled")
+    expect_invalid(one, "retired scheduled surface rejected", surface="scheduled")
     tests += 1
 
     print(json.dumps({"status": "ok", "tests": tests, "verifier": "global_owner_scout_visible_output_v1"}, separators=(",", ":")))
@@ -266,7 +257,7 @@ def main() -> int:
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Verify exact Global Owner Scout rendered Markdown from stdin.")
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--surface", choices=("interactive", "scheduled"))
+    parser.add_argument("--surface", choices=("interactive",))
     args = parser.parse_args()
     try:
         if args.self_test:

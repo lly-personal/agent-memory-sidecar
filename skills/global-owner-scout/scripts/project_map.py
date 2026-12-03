@@ -233,15 +233,62 @@ def _mermaid_label(value: str, *, limit: int = 44) -> str:
 
 
 def mermaid_map(m: dict, *, layered: bool = False) -> list[str]:
+    nodes_by_id = {n["id"]: n for n in m["nodes"]}
     node_ids = {n["id"]: f"n{idx}" for idx, n in enumerate(m["nodes"])}
     lines = ["```mermaid", "flowchart LR"]
-    for n in m["nodes"]:
-        nid = node_ids[n["id"]]
-        lines.append(f'    {nid}["{_mermaid_label(n["label"])}"]')
+    if not layered:
+        for n in m["nodes"]:
+            lines.append(f'    {node_ids[n["id"]]}["{_mermaid_label(n["label"])}"]')
+        for edge in m["edges"]:
+            src = node_ids[edge["source"]]
+            dst = node_ids[edge["target"]]
+            lines.append(f'    {src} -->|"{_mermaid_label(edge["label"], limit=36)}"| {dst}')
+        lines.append("```")
+        return lines
+
+    parents_of: dict[str, list[str]] = {n["id"]: [] for n in m["nodes"]}
+    non_contains_endpoints: set[str] = set()
     for edge in m["edges"]:
+        if edge.get("kind") == "contains":
+            parents_of[edge["target"]].append(edge["source"])
+        else:
+            non_contains_endpoints.add(edge["source"])
+            non_contains_endpoints.add(edge["target"])
+
+    tree_children: dict[str, list[str]] = {n["id"]: [] for n in m["nodes"]}
+    embedded_children: set[str] = set()
+    embedded_contains: set[str] = set()
+    for edge in m["edges"]:
+        if edge.get("kind") == "contains" and len(parents_of[edge["target"]]) == 1:
+            tree_children[edge["source"]].append(edge["target"])
+            embedded_children.add(edge["target"])
+            embedded_contains.add(edge["id"])
+
+    def emit_node(nid: str, indent: str = "    ") -> None:
+        node = nodes_by_id[nid]
+        label = _mermaid_label(node["label"])
+        children = tree_children[nid]
+        if children:
+            sg_id = f"sg_{node_ids[nid]}" if nid in non_contains_endpoints else node_ids[nid]
+            lines.append(f'{indent}subgraph {sg_id}["{label}"]')
+            if nid in non_contains_endpoints:
+                lines.append(f'{indent}    {node_ids[nid]}["{label}"]')
+            for child in children:
+                emit_node(child, indent + "    ")
+            lines.append(f"{indent}end")
+        else:
+            lines.append(f'{indent}{node_ids[nid]}["{label}"]')
+
+    for n in m["nodes"]:
+        if n["id"] not in embedded_children:
+            emit_node(n["id"])
+
+    for edge in m["edges"]:
+        if edge["id"] in embedded_contains:
+            continue
         src = node_ids[edge["source"]]
         dst = node_ids[edge["target"]]
-        kind = edge.get("kind") if layered else None
+        kind = edge.get("kind")
         relation = RELATIONS.get(kind, "") if kind else ""
         label_text = f"{relation}：{edge['label']}" if relation and kind != "contains" else (relation or edge["label"])
         arrow = "-.->" if kind == "contains" else "-->"
@@ -254,28 +301,32 @@ def markdown_map(pack, *, visual=None):
     m = pack['project_result']['project_map']
     layered = pack['project_result'].get('contract_version') in {'global_owner_scout_project_v7', 'global_owner_scout_project_v8'}
     def text(value): return html.escape(value, quote=False).replace('|', '&#124;').replace('\n', '<br>')
+    nodes = {n['id']: n for n in m['nodes']}; edges = {e['id']: e for e in m['edges']}
     lines = ['## 工程全貌', '', text(m['goal']), '', '范围：' + text(m['boundary']), '',
              f"来源版本：`{m['source_revision']}`；观察时间：{text(m['observed_at'])}。", '',
-             *mermaid_map(m, layered=layered), '',
-             '| 能力或参与者 | 职责 | 维护归属 | 依据 |', '| --- | --- | --- | --- |']
+             *mermaid_map(m, layered=layered), '']
+    if m['journeys']:
+        lines += ['### 关键路径', '']
+        for j in m['journeys']:
+            lines += ['**' + text(j['label']) + '**', '', text(nodes[j['entry']]['label'])]
+            for eid in j['edge_ids']:
+                e = edges[eid]; lines.append('→ ' + text(e['label']) + ' → ' + text(nodes[e['target']]['label']))
+            lines += ['', '结果：' + text(j['outcome']), '', '恢复与例外：' + text(j['recovery']), '']
+    lines += ['### 核心组件与归属', '', '| 能力或参与者 | 职责 | 维护归属 | 依据 |', '| --- | --- | --- | --- |']
     for n in m['nodes']:
         lines.append('| ' + ' | '.join(text(x) for x in (n['label'], n['summary'], n['owner'], '、'.join(n['evidence_refs']))) + ' |')
-    nodes = {n['id']: n for n in m['nodes']}; edges = {e['id']: e for e in m['edges']}
-    if layered:
-        lines += ['', '### 结构、依赖与演进', '', '| 起点 | 关系 | 终点 | 说明 | 依据 |', '| --- | --- | --- | --- | --- |']
-        for edge in m['edges']:
-            lines.append('| ' + ' | '.join(text(x) for x in (nodes[edge['source']]['label'], RELATIONS[edge['kind']], nodes[edge['target']]['label'], edge['label'], '、'.join(edge['evidence_refs']))) + ' |')
-    lines += ['', '### 关键路径', '']
-    for j in m['journeys']:
-        lines += ['**' + text(j['label']) + '**', '', text(nodes[j['entry']]['label'])]
-        for eid in j['edge_ids']:
-            e = edges[eid]; lines.append('→ ' + text(e['label']) + ' → ' + text(nodes[e['target']]['label']))
-        lines += ['', '结果：' + text(j['outcome']), '', '恢复与例外：' + text(j['recovery']), '']
-    lines += ['### 能力与环境矩阵', '', '| 对象 | 证据层次 | 环境 | 事实或未证范围 | 依据 |', '| --- | --- | --- | --- | --- |']
-    for obj in [*m['nodes'], *m['edges']]:
-        for c in obj['claims']:
-            lines.append('| ' + ' | '.join(text(x) for x in (obj['label'], LAYERS[c['layer']], c['environment'], c['statement'], '、'.join(c['evidence_refs']))) + ' |')
     lines += ['', '### 覆盖边界', '']
     for c in m['coverage']: lines.append('- ' + text(c['dimension']) + '：' + COVERAGE[c['status']] + '。' + text(c['explanation']))
-    lines += ['', MAP_START + canonical_json(map_bundle(pack, visual=visual)).decode('utf-8') + MAP_END, '']
+    detail_lines = []
+    if layered and m['edges']:
+        detail_lines += ['#### 结构、依赖与演进', '', '| 起点 | 关系 | 终点 | 说明 | 依据 |', '| --- | --- | --- | --- | --- |']
+        for edge in m['edges']:
+            detail_lines.append('| ' + ' | '.join(text(x) for x in (nodes[edge['source']]['label'], RELATIONS[edge['kind']], nodes[edge['target']]['label'], edge['label'], '、'.join(edge['evidence_refs']))) + ' |')
+        detail_lines.append('')
+    detail_lines += ['#### 能力与环境矩阵', '', '| 对象 | 证据层次 | 环境 | 事实或未证范围 | 依据 |', '| --- | --- | --- | --- | --- |']
+    for obj in [*m['nodes'], *m['edges']]:
+        for c in obj['claims']:
+            detail_lines.append('| ' + ' | '.join(text(x) for x in (obj['label'], LAYERS[c['layer']], c['environment'], c['statement'], '、'.join(c['evidence_refs']))) + ' |')
+    lines += ['', '<details>', '<summary>展开关系明细与能力环境矩阵</summary>', '', *detail_lines, '', '</details>', '',
+              MAP_START + canonical_json(map_bundle(pack, visual=visual)).decode('utf-8') + MAP_END, '']
     return lines
