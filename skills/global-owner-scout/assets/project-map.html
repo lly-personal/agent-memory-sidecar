@@ -1,6 +1,7 @@
 <article id="__SCOUT_ROOT__" aria-label="工程全貌与复盘">
 <style>
 #__SCOUT_ROOT__{
+  color-scheme:light;
   --sm-font:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
   --sm-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --sm-bg:var(--background,#fbfbfa);
@@ -35,6 +36,7 @@
 }
 @media (prefers-color-scheme:dark){
   #__SCOUT_ROOT__{
+    color-scheme:dark;
     --sm-bg:var(--background,#111318);
     --sm-card:var(--card,#171a21);
     --sm-subtle:var(--secondary,#1f242e);
@@ -98,6 +100,10 @@
   font-size:1em;
   padding:6px 10px;
   margin-left:-10px;
+  text-decoration:underline;
+  text-decoration-color:var(--sm-border-strong);
+  text-underline-offset:4px;
+  text-decoration-thickness:1px;
 }
 #__SCOUT_ROOT__ .sm-btn-quiet{
   border-color:transparent;
@@ -265,6 +271,7 @@
 #__SCOUT_ROOT__ details>summary::before{
   content:"▸";
   display:inline-block;
+  flex-shrink:0;
   width:16px;
   margin-right:6px;
   color:var(--sm-muted);
@@ -463,9 +470,74 @@ let state={
   id:source.project_key,
   journey:journeys[0]?.id||null,
 };
+let lastSaved='';
 const hasNativeFollowUp=()=>typeof window.openai?.sendFollowUpMessage==='function';
 const getAdvice=id=>advice.find(x=>x.id===id);
 const getEdge=id=>relations.find(x=>x.id===id);
+
+function journeyCovers(journeyId,kind,id){
+  if(!journeyId)return false;
+  if(kind==='project')return true;
+  if(kind==='journey')return journeyId===id;
+  const candidate=map.journeys.find(j=>j.id===journeyId);
+  if(!candidate)return false;
+  const pathEdges=new Set(candidate.edge_ids);
+  const pathNodes=new Set([candidate.entry,...map.edges.filter(e=>pathEdges.has(e.id)).map(e=>e.target)]);
+  for(;;){
+    let added=false;
+    for(const e of map.edges){
+      const k=e.kind||'handoff';
+      const req=((k==='contains'||k==='constrains')&&pathNodes.has(e.target))||(k==='depends_on'&&pathNodes.has(e.source));
+      if(!req)continue;
+      if(!pathEdges.has(e.id)){pathEdges.add(e.id);added=true;}
+      if(!pathNodes.has(e.source)){pathNodes.add(e.source);added=true;}
+      if(!pathNodes.has(e.target)){pathNodes.add(e.target);added=true;}
+    }
+    if(!added)break;
+  }
+  if(kind==='node')return pathNodes.has(id);
+  if(kind==='edge')return pathEdges.has(id);
+  if(kind==='advice'){
+    if(candidate.card_ids.includes(id))return true;
+    return map.nodes.some(n=>pathNodes.has(n.id)&&n.card_ids.includes(id))
+      ||map.edges.some(e=>pathEdges.has(e.id)&&e.card_ids.includes(id));
+  }
+  return false;
+}
+function effectiveJourney(){
+  return state.journey&&journeyCovers(state.journey,state.kind,state.id)?state.journey:null;
+}
+function adviceDescendants(parentId,seen=new Set([parentId])){
+  const out=[];
+  for(const c of advice){
+    if(c.parent!==parentId||seen.has(c.id))continue;
+    seen.add(c.id);
+    out.push(c,...adviceDescendants(c.id,seen));
+  }
+  return out;
+}
+function adviceAncestors(id){
+  const chain=[];
+  const seen=new Set([id]);
+  let cur=getAdvice(id);
+  while(cur?.parent&&!seen.has(cur.parent)){
+    const p=getAdvice(cur.parent);
+    if(!p)break;
+    seen.add(p.id);
+    chain.unshift(p);
+    cur=p;
+  }
+  return chain;
+}
+function renderAdviceChildren(parentId,depth=0,seen=new Set([parentId])){
+  const kids=advice.filter(x=>x.parent===parentId&&!seen.has(x.id));
+  if(!kids.length)return '';
+  return kids.map(c=>{
+    seen.add(c.id);
+    const prefix=depth===0?'子项：':`${'└ '.repeat(depth)}子项：`;
+    return `<button type="button" class="sm-btn sm-btn-quiet" data-select-kind="advice" data-select-id="${esc(c.id)}" aria-pressed="${state.kind==='advice'&&state.id===c.id}">${prefix}${esc(c.title)}</button>${renderAdviceChildren(c.id,depth+1,seen)}`;
+  }).join('');
+}
 
 function snapshot(){
   return {
@@ -477,7 +549,7 @@ function snapshot(){
       object_kind:state.kind,
       object_id:state.id,
       advice_id:state.kind==='advice'?state.id:null,
-      journey_id:state.journey,
+      journey_id:effectiveJourney(),
       view:'single_plane',
     },
     privateContent:{state:{...state}},
@@ -485,7 +557,11 @@ function snapshot(){
 }
 function persist(){
   try{
-    if(window.openai?.setWidgetState)Promise.resolve(window.openai.setWidgetState(snapshot())).catch(()=>{});
+    const snap=snapshot();
+    const wire=JSON.stringify(snap);
+    if(wire===lastSaved)return;
+    lastSaved=wire;
+    if(window.openai?.setWidgetState)Promise.resolve(window.openai.setWidgetState(snap)).catch(()=>{});
   }catch{/* Optional widget state never blocks reading. */}
 }
 function restore(value){
@@ -496,6 +572,7 @@ function restore(value){
   const next={kind:s.kind,id:s.id,journey:journeys.some(j=>j.id===s.journey)?s.journey:(journeys[0]?.id||null)};
   if(JSON.stringify(next)===JSON.stringify(state))return false;
   state=next;
+  lastSaved=JSON.stringify(snapshot());
   return true;
 }
 
@@ -543,14 +620,18 @@ function renderFocusCard(){
   }
   if(state.kind==='advice'){
     const a=getAdvice(state.id);if(!a)return '';
+    const ancestors=adviceAncestors(a.id);
+    const directKids=advice.filter(x=>x.parent===a.id);
     return `<section class="sm-focus" aria-label="当前选中建议">
       <div class="sm-focus-head">
         <h2>已选中建议：${esc(a.title)}</h2>
         <button type="button" class="sm-btn" data-action="clear">取消选中</button>
       </div>
+      ${ancestors.length?`<div class="sm-children" aria-label="上级建议路径"><span class="sm-meta">上级：</span>${ancestors.map(p=>`<button type="button" class="sm-btn sm-btn-quiet" data-select-kind="advice" data-select-id="${esc(p.id)}">${esc(p.title)}</button>`).join('')}</div>`:''}
       <p>${esc(a.recommend)}</p>
-      <p class="sm-meta"><strong>背景与成本：</strong>${esc(a.basis)} ${esc(a.userCost)}</p>
-      <p class="sm-meta"><strong>收益与反例：</strong>${esc(a.benefit)}；反例：${esc(a.counter)}</p>
+      <p class="sm-meta"><strong>背景与成本：</strong>${esc(a.basis)} ${esc(a.userCost)}；代价：${esc(a.cost)}</p>
+      <p class="sm-meta"><strong>收益与反例：</strong>${esc(a.benefit)}；保留或删除的条件：${esc(a.counter)}</p>
+      ${directKids.length?`<div class="sm-children" aria-label="下级子建议">${directKids.map(c=>`<button type="button" class="sm-btn sm-btn-quiet" data-select-kind="advice" data-select-id="${esc(c.id)}">子项：${esc(c.title)}</button>`).join('')}</div>`:''}
       ${refTags(a.refs)}
     </section>`;
   }
@@ -589,32 +670,37 @@ function renderJourneySection(){
 
 function renderModulesSection(){
   const topGroups=children(overview);
+  let focusRendered=false;
   return `<section class="sm-section" data-section="modules" aria-label="模块分工与归属">
     <div class="sm-sec-head">
       <h2>模块分工与归属</h2>
-      <span class="sm-meta">顶层 ${topGroups.length} 个 · 共 ${map.nodes.length} 个组件</span>
+      <span class="sm-meta">顶层 ${topGroups.length} 个 · 共 ${map.nodes.length} 个组件 · 点选模块查看详情</span>
     </div>
     <div class="sm-grid">
       ${topGroups.map(g=>{
         const kids=children(g.id);
         const pressed=state.kind==='node'&&state.id===g.id;
-        return `<div class="sm-item" data-selected="${pressed}">
+        const kidSelected=state.kind==='node'&&kids.some(k=>k.id===state.id);
+        const showFocusHere=(pressed||kidSelected)&&!focusRendered;
+        if(showFocusHere)focusRendered=true;
+        return `<div class="sm-item" data-selected="${pressed||kidSelected}">
           <div class="sm-item-head">
             <button type="button" class="sm-btn sm-title-btn" data-select-kind="node" data-select-id="${esc(g.id)}" aria-pressed="${pressed}">${esc(g.title)}</button>
             <span class="sm-tag">${esc(g.owner)}</span>
           </div>
           <p class="sm-meta">${esc(g.summary)}</p>
           ${kids.length?`<div class="sm-children" aria-label="${esc(g.title)} 子模块">${kids.map(k=>`<button type="button" class="sm-btn sm-btn-quiet" data-select-kind="node" data-select-id="${esc(k.id)}" aria-pressed="${state.kind==='node'&&state.id===k.id}">${esc(k.title)}</button>`).join('')}</div>`:''}
+          ${showFocusHere?renderFocusCard():''}
         </div>`;
       }).join('')}
     </div>
-    ${state.kind==='node'?renderFocusCard():''}
+    ${state.kind==='node'&&!focusRendered?renderFocusCard():''}
   </section>`;
 }
 
 function renderAdviceSection(){
   if(!advice.length)return '';
-  const roots=advice.filter(a=>!a.parent);
+  const roots=advice.filter(a=>!a.parent||!getAdvice(a.parent));
   return `<section class="sm-section" data-section="advice" aria-label="待讨论建议">
     <div class="sm-sec-head">
       <h2>待讨论建议</h2>
@@ -622,25 +708,28 @@ function renderAdviceSection(){
     </div>
     <div class="sm-advice-list">
       ${roots.map(a=>{
-        const sub=advice.filter(x=>x.parent===a.id);
+        const sub=adviceDescendants(a.id);
+        const subIds=new Set(sub.map(x=>x.id));
         const pressed=state.kind==='advice'&&state.id===a.id;
-        return `<div class="sm-advice" data-selected="${pressed}">
+        const childSelected=state.kind==='advice'&&subIds.has(state.id);
+        const subHtml=renderAdviceChildren(a.id);
+        return `<div class="sm-advice" data-selected="${pressed||childSelected}">
           <div class="sm-item-head">
             <button type="button" class="sm-btn sm-title-btn" data-select-kind="advice" data-select-id="${esc(a.id)}" aria-pressed="${pressed}">${esc(a.title)}</button>
             <span class="sm-tag">${esc(a.level)}</span>
           </div>
           <p>${esc(a.recommend)}</p>
           <p class="sm-meta">涉及：${a.scope.map(id=>esc(node(id)?.title||id)).join('、')} · ${esc(a.disposition)}</p>
-          <details>
+          <details data-drawer="advice:${esc(a.id)}" ${childSelected?'open':''}>
             <summary>展开方案取舍、反例与验证条件</summary>
             <div class="sm-details-body">
               <p><strong>背景：</strong>${esc(a.basis)}</p>
               <p><strong>当前与调整后：</strong>${esc(a.before)} → ${esc(a.after)}</p>
               <p><strong>收益与代价：</strong>${esc(a.benefit)}；代价：${esc(a.cost)}</p>
-              <p><strong>主要反例：</strong>${esc(a.counter)}</p>
+              <p><strong>保留或删除的条件：</strong>${esc(a.counter)}</p>
               <p><strong>验证条件：</strong>${esc(a.verify)}</p>
               ${a.options.length?`<div class="sm-meta"><strong>备选方案：</strong>${a.options.map(o=>`${esc(o[0])}（${esc(o[1])}）`).join('；')}</div>`:''}
-              ${sub.length?`<div class="sm-children">${sub.map(c=>`<button type="button" class="sm-btn sm-btn-quiet" data-select-kind="advice" data-select-id="${esc(c.id)}" aria-pressed="${state.kind==='advice'&&state.id===c.id}">子项：${esc(c.title)}</button>`).join('')}</div>`:''}
+              ${subHtml?`<div class="sm-children" aria-label="${esc(a.title)} 子建议">${subHtml}</div>`:''}
               ${refTags(a.refs)}
             </div>
           </details>
@@ -722,7 +811,39 @@ function updateFooter(){
   qs('.sm-footer [data-action="reset"]').hidden=state.kind==='project';
 }
 
+function captureFocus(){
+  const el=document.activeElement;
+  if(!el||!root.contains(el))return null;
+  if(el.id)return {type:'id',id:el.id};
+  if(el.dataset?.selectKind&&el.dataset?.selectId){
+    const list=[...root.querySelectorAll('[data-select-kind]')].filter(x=>x.dataset.selectKind===el.dataset.selectKind&&x.dataset.selectId===el.dataset.selectId);
+    return {type:'select',kind:el.dataset.selectKind,id:el.dataset.selectId,index:Math.max(0,list.indexOf(el))};
+  }
+  if(el.dataset?.action)return {type:'action',action:el.dataset.action};
+  if(el.tagName==='SUMMARY'&&el.parentElement?.dataset?.drawer){
+    return {type:'drawer',drawer:el.parentElement.dataset.drawer};
+  }
+  return null;
+}
+function restoreFocus(token){
+  if(!token)return;
+  let target=null;
+  if(token.type==='id')target=document.getElementById(token.id);
+  else if(token.type==='select'){
+    const list=[...root.querySelectorAll('[data-select-kind]')].filter(x=>x.dataset.selectKind===token.kind&&x.dataset.selectId===token.id);
+    target=list[token.index]||list[0]||null;
+  }else if(token.type==='action'){
+    target=[...root.querySelectorAll('[data-action]')].find(x=>x.dataset.action===token.action)||null;
+  }else if(token.type==='drawer'){
+    const det=[...root.querySelectorAll('details[data-drawer]')].find(x=>x.dataset.drawer===token.drawer);
+    target=det?.querySelector(':scope>summary')||null;
+  }
+  if(!target||!root.contains(target))target=root.querySelector('[data-action="discuss"]');
+  if(target&&typeof target.focus==='function')target.focus({preventScroll:true});
+}
+
 function render(){
+  const focusToken=captureFocus();
   const openDrawers=new Set([...root.querySelectorAll('details[data-drawer][open]')].map(d=>d.dataset.drawer));
   const modeLabel=source.purpose==='inspect'?'当前设计查看 · 未做近期协作复盘':'深度复盘 · 覆盖边界见附录';
   const shortDate=String(map.observed_at||'').slice(0,10)||map.observed_at;
@@ -743,19 +864,21 @@ function render(){
     renderAdviceSection(),
     renderReferenceDrawers(),
   ].join('');
-  for(const key of openDrawers){
-    const el=root.querySelector(`details[data-drawer="${key}"]`);
-    if(el)el.open=true;
+  for(const el of root.querySelectorAll('details[data-drawer]')){
+    if(openDrawers.has(el.dataset.drawer))el.open=true;
   }
   updateFooter();
   qs('.sm-status').textContent='';
   qs('.sm-copy-box').hidden=true;
+  restoreFocus(focusToken);
 }
 
 async function copyText(text){
   if(navigator.clipboard?.writeText){
-    await navigator.clipboard.writeText(text);
-    return true;
+    try{
+      await navigator.clipboard.writeText(text);
+      return true;
+    }catch{/* Fall through to textarea copy fallback in restricted contexts. */}
   }
   const ta=document.createElement('textarea');
   ta.value=text;
@@ -776,21 +899,21 @@ root.addEventListener('click',async e=>{
     const same=state.kind===btn.dataset.selectKind&&state.id===btn.dataset.selectId;
     state=same?{...state,kind:'project',id:source.project_key}:{...state,kind:btn.dataset.selectKind,id:btn.dataset.selectId};
     render();
-    qs('.sm-focus')?.scrollIntoView({block:'nearest'});
     persist();
     return;
   }
   if(btn.dataset.action==='clear'||btn.dataset.action==='reset'){
+    if(state.kind==='project'&&state.id===source.project_key)return;
     state={...state,kind:'project',id:source.project_key};
     render();
-    if(btn.dataset.action==='reset')root.scrollIntoView({block:'start'});
     persist();
     return;
   }
   if(btn.dataset.action==='discuss'){
     const label=activeLabel();
     const selected=`${state.kind}:${state.id}`;
-    const prompt=`请基于已交付报告继续讨论「${label}」（对象 ${selected}；路径 ${state.journey||'未选择'}；报告 ${source.report_hash}）。请恢复原报告核对上下文并沿同一证据解释；不要重跑普查，不要将本次讨论视为写入授权。`;
+    const jid=effectiveJourney();
+    const prompt=`请基于已交付报告继续讨论「${label}」（对象 ${selected}；路径 ${jid||'未选择'}；报告 ${source.report_hash}）。请恢复原报告核对上下文并沿同一证据解释；不要重跑普查，不要将本次讨论视为写入授权。`;
     const copyBox=qs('.sm-copy-box');
     const statusEl=qs('.sm-status');
     if(hasNativeFollowUp()){
@@ -801,8 +924,7 @@ root.addEventListener('click',async e=>{
       }catch{
         copyBox.textContent=prompt;
         copyBox.hidden=false;
-        copyBox.scrollIntoView({block:'nearest'});
-        statusEl.textContent='原生续接未完成，已展示可复制的续接定位。';
+        statusEl.textContent=`原生续接未完成（报告 ${source.report_hash}），已展示可复制的续接定位。`;
       }finally{
         btn.disabled=false;
       }
@@ -810,7 +932,6 @@ root.addEventListener('click',async e=>{
     }
     copyBox.textContent=prompt;
     copyBox.hidden=false;
-    copyBox.scrollIntoView({block:'nearest'});
     try{
       const copied=await copyText(prompt);
       statusEl.textContent=copied?'已复制续接定位，直接粘贴到当前聊天即可沿原报告继续讨论。':'已展开续接定位文本，请手动复制粘贴到当前聊天。';

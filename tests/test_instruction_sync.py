@@ -59,8 +59,8 @@ class InstructionSyncTests(unittest.TestCase):
         shutil.copytree(self._template_remote, self.remote)
         cfg = self.source / ".git" / "config"
         cfg_text = cfg.read_text(encoding="utf-8")
-        new_url = self.remote.as_posix()
-        cfg_text = re.sub(r"(?m)^(\s*url\s*=\s*).*$", lambda match: match.group(1) + new_url, cfg_text, count=1)
+        escaped_url = self.remote.as_posix().replace("\\", "\\\\").replace('"', '\\"')
+        cfg_text = re.sub(r'(?m)^(\s*url\s*=\s*).*$', lambda match: f'{match.group(1)}"{escaped_url}"', cfg_text, count=1)
         cfg.write_text(cfg_text, encoding="utf-8")
         env = patch.dict(os.environ, {"CODEX_HOME": str(self.codex), "PI_CODING_AGENT_DIR": str(self.pi),
                                       "CLAUDE_CONFIG_DIR": "", "GEMINI_HOME": ""})

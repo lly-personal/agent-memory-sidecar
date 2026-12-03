@@ -247,13 +247,9 @@ def mermaid_map(m: dict, *, layered: bool = False) -> list[str]:
         return lines
 
     parents_of: dict[str, list[str]] = {n["id"]: [] for n in m["nodes"]}
-    non_contains_endpoints: set[str] = set()
     for edge in m["edges"]:
         if edge.get("kind") == "contains":
             parents_of[edge["target"]].append(edge["source"])
-        else:
-            non_contains_endpoints.add(edge["source"])
-            non_contains_endpoints.add(edge["target"])
 
     tree_children: dict[str, list[str]] = {n["id"]: [] for n in m["nodes"]}
     embedded_children: set[str] = set()
@@ -264,24 +260,39 @@ def mermaid_map(m: dict, *, layered: bool = False) -> list[str]:
             embedded_children.add(edge["target"])
             embedded_contains.add(edge["id"])
 
-    def emit_node(nid: str, indent: str = "    ") -> None:
+    explicit_endpoints: set[str] = set()
+    for edge in m["edges"]:
+        if edge["id"] not in embedded_contains:
+            explicit_endpoints.add(edge["source"])
+            explicit_endpoints.add(edge["target"])
+
+    # Iterative DFS emission avoids RecursionError on deep valid containment trees (1,000+ nodes).
+    emitted: set[str] = set()
+    roots = [n["id"] for n in m["nodes"] if n["id"] not in embedded_children]
+    stack: list[tuple[str, str, int]] = [("enter", nid, 1) for nid in reversed(roots)]
+    while stack:
+        action, payload, depth = stack.pop()
+        indent = "    " * depth
+        if action == "exit":
+            lines.append(f"{indent}end")
+            continue
+        nid = payload
+        if nid in emitted:
+            continue
+        emitted.add(nid)
         node = nodes_by_id[nid]
         label = _mermaid_label(node["label"])
-        children = tree_children[nid]
+        children = [c for c in tree_children[nid] if c not in emitted]
         if children:
-            sg_id = f"sg_{node_ids[nid]}" if nid in non_contains_endpoints else node_ids[nid]
+            sg_id = f"sg_{node_ids[nid]}" if nid in explicit_endpoints else node_ids[nid]
             lines.append(f'{indent}subgraph {sg_id}["{label}"]')
-            if nid in non_contains_endpoints:
+            if nid in explicit_endpoints:
                 lines.append(f'{indent}    {node_ids[nid]}["{label}"]')
-            for child in children:
-                emit_node(child, indent + "    ")
-            lines.append(f"{indent}end")
+            stack.append(("exit", "", depth))
+            for child in reversed(children):
+                stack.append(("enter", child, depth + 1))
         else:
             lines.append(f'{indent}{node_ids[nid]}["{label}"]')
-
-    for n in m["nodes"]:
-        if n["id"] not in embedded_children:
-            emit_node(n["id"])
 
     for edge in m["edges"]:
         if edge["id"] in embedded_contains:

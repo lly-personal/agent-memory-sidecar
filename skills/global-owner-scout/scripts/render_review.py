@@ -100,8 +100,9 @@ def render_conversation_brief(pack: dict[str, Any]) -> str:
                     step_desc = detail
                 handoffs.append(f"{nodes[edge['source']]} → {nodes[edge['target']]}（{step_desc}）")
             handoff_block = (["关键交接：\n" + "\n".join(f"- {item}" for item in handoffs)] if handoffs else [])
+            j_sep = '' if j['label'].endswith(('？', '?', '！', '!', '。', '：', ':')) else '：'
             overview.extend([
-                j['label'] + '：' + ' → '.join(chain) + '。' + j['outcome'],
+                j['label'] + j_sep + ' → '.join(chain) + '。' + j['outcome'],
                 *handoff_block,
                 '异常与恢复：' + j['recovery'],
             ])
@@ -524,8 +525,10 @@ def render_review_pack(pack: dict[str, Any], *, surface: str, visual: str | None
     )
     for source in project["evidence_sources"]:
         lines.append(f"- `{source['kind']} / {source['status']}`：{source['coverage']}")
-        lines.extend(bullet_lines([f"依据 {ref['ref']}：{ref['summary']}" for ref in source["refs"]]))
-        lines.extend(bullet_lines([f"未覆盖：{gap}" for gap in source["uncovered"]]))
+        if source["refs"]:
+            lines.extend(bullet_lines([f"依据 {ref['ref']}：{ref['summary']}" for ref in source["refs"]], prefix="  - "))
+        if source["uncovered"]:
+            lines.extend(bullet_lines([f"未覆盖：{gap}" for gap in source["uncovered"]], prefix="  - "))
     if project["limitations"]:
         lines.extend(["", "### 限制", "", *bullet_lines(project["limitations"])])
     lines.extend(["", "### 发现与去向", ""])

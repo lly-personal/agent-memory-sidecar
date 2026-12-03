@@ -12,18 +12,23 @@ Agent Memory 以单一必遵行为源 `AGENTS.md` 为中心，按三阶能力阶
 | 宿主 | L1 全局规范同步 | L2 只读工程理解与复盘（Scout） | L3 确定性规则写入与撤销（Core） |
 |---|---|---|---|
 | **Codex** | 支持（`~/.codex/AGENTS.md`） | 支持（30 天历史 + 源码 + 可选规则预演） | **支持（唯一 L3 规则写入口）** |
-| **Pi** | 支持（`~/.pi/agent/AGENTS.md`） | 支持（当前设计 + 当前会话 `observed_only` 工程建议） | 不支持（不写规则） |
-| **Claude Code** | 支持（`~/.claude/CLAUDE.md`，显式加入） | 支持（当前设计 + 当前会话 `observed_only` 工程建议） | 不支持（不写规则） |
-| **Antigravity** | 支持（双文件切分 `rules/01-global-charter.md` + `02-confirmed-rules.md`，单文件 `<= 24,000 B`，显式加入） | 支持（当前设计 + 当前会话 `observed_only` 工程建议） | 不支持（不写规则） |
+| **Pi** | 支持（`~/.pi/agent/AGENTS.md`） | 候选支持（当前设计 + 当前会话可见记录，仅输出工程建议） | 不支持（不写规则） |
+| **Claude Code** | 支持（`~/.claude/CLAUDE.md`，显式加入） | 候选支持（当前设计 + 当前会话可见记录，仅输出工程建议） | 不支持（不写规则） |
+| **Antigravity** | 支持（双文件切分 `config/rules/01-global-charter.md` + `02-confirmed-rules.md`，单文件 `<= 24,000 B`，显式加入） | 候选支持（当前设计 + 当前会话可见记录，仅输出工程建议） | 不支持（不写规则） |
 
-> **Antigravity `/learn` 使用边界**：Antigravity 原生 `` `/learn` `` 仅用于**项目本地工作区规则**，**不要**用它改写由 L1 受管同步的全局 `01-global-charter.md` / `02-confirmed-rules.md`；手动改写受管全局文件会触发 L1 `instructions sync` 漂移阻断或跨宿主脑裂。全局跨宿主规则统一在 Codex 通过明确授权发布，再由 L1 同步到四宿主。
+> **Antigravity `/learn` 使用边界**：Antigravity 原生 `` `/learn` `` 仅用于**项目本地工作区规则**，**不要**用它改写由 L1 受管同步的全局 `config/rules/01-global-charter.md` / `02-confirmed-rules.md`；手动改写受管全局文件会触发 L1 `instructions sync` 漂移阻断或跨宿主脑裂。全局跨宿主规则统一在 Codex 通过明确授权发布，再由 L1 同步到四宿主。
 
 ## 常用入口（何时说什么、你会收到什么）
 
-1. **同步四宿主全局规范 / 部署升级本机能力**：说「`同步并部署本机 Agent Memory`」（或按需运行 `scripts/deploy_multihost.py --apply --version <vX.Y.Z>`）。Agent 会解析不可变 Release，预览全部已加入宿主的目标哈希并在无漂移时同步，返回源提交与各宿主更新结果；漂移时原地停止不强行覆盖。
-2. **看懂一个陌生工程（不改代码）**：在目标工程会话中说「`看懂当前工程全貌`」或「`梳理当前工程的角色、场景和操作流程`」。Scout 只读源码与正式文档，在当前聊天返回分点简报（目标、主流程、关键交接、异常恢复）和同源 Markdown 完整报告链接（含分组 Mermaid 架构图与折叠明细表）。
-3. **深度复盘项目与沉淀建议**：发送「`$global-owner-scout 复盘当前项目`」。Codex 端支持 30 天历史与规则预演，允许用 `确认 <card_id>@<selection_token>` 单选或整包原子写入；Pi / Claude Code / Antigravity 端只读输出 `observed_only` 工程建议，不执行规则写入。
-4. **日常记住、查看、编辑或撤销规则（Codex L3）**：普通工作保持安静。明确说「记住……」「查看本项目和跨项目规则」「把 `rule_...` 修改为……」「撤销 `rule_...`」即可；明确且无歧义的「记住」本身就是一次授权，不再二次追问。
+1. **同步四宿主全局规范（L1 规范同步）**：说「`同步并部署本机 Agent Memory`」（由 Anchor 校验不可变 Release 后调用 verified portable 的 `instructions sync`）。系统先返回目标哈希与 `plan_hash` 预览，无漂移时按授权同步全部已加入宿主，漂移时原地停止不强行覆盖。
+2. **安装或升级四宿主能力（Core / Plugin / Skills）**：由维护者在本仓显式预览 `python -B scripts/deploy_multihost.py --dry-run --version <vX.Y.Z>`，核对变更范围后再另行授权执行 `--apply --version <vX.Y.Z>`（此命令会跨四宿主调和工作站、插件与技能副本，不是单纯的 L1 规范同步）。
+3. **看懂一个陌生工程（不改代码）**：在目标工程会话中说「`看懂当前工程全貌`」或「`梳理当前工程的角色、场景和操作流程`」。Scout 只读源码与正式文档，在当前聊天返回分点简报（目标、主流程、关键交接、异常恢复）和同源 Markdown 完整报告链接（含分组 Mermaid 架构图与折叠明细表）。
+4. **深度复盘项目与沉淀建议**：按所在宿主调用显式入口：
+   - **Codex**：发送「`$global-owner-scout 复盘当前项目`」（支持 30 天历史与规则预演，允许用 `确认 <card_id>@<selection_token>` 单选或整包原子写入）；
+   - **Pi**：发送「`/skill:global-owner-scout 复盘当前项目`」（只读输出当前会话可见记录与工程建议，不写规则）；
+   - **Claude Code**：发送「`/agent-memory-sidecar:global-owner-scout 复盘当前项目`」（首次复盘前需先按 README 经 `prepare_claude_runtime.mjs` 准备本地插件 SDK；只读输出工程建议，不写规则）；
+   - **Antigravity**：在目标工程对话中点名调用 `global-owner-scout` 技能复盘当前项目（只读输出工程建议，不写规则）。
+5. **日常记住、查看、编辑或撤销规则（Codex L3）**：普通工作保持安静。明确说「记住……」「查看本项目和跨项目规则」「把 `rule_...` 修改为……」「撤销 `rule_...`」即可；明确且无歧义的「记住」本身就是一次授权，不再二次追问。
 
 ## 日常规则治理边界（Codex L3）
 

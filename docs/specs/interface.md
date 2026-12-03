@@ -297,7 +297,7 @@ deploy、edit、consolidate 或 revoke 在提交前失败使用“未部署”�
 普通浏览只改变本地图谱状态；相同宿主状态回写不重绘、不重新聚焦。程序聚焦使用 `preventScroll`，不操作父聊天滚动。
 续问携带同一报告、对象与建议身份，但不产生授权。平台参数必须核对当前消费者支持，不能把其他宿主的同名 API 当成支持。
 
-Global Owner Scout 的交互输出（以及只读恢复的历史 Scheduled 报告）都是只读 `review draft`，不是 Core proposal。内部 Project Card 和用户可见
+Global Owner Scout 的交互输出都是只读 `review draft`，不是 Core proposal（历史 Scheduled 报告仅通过历史兼容读取器只读查阅，不进入现行交互校验器）。内部 Project Card 和用户可见
 Review Pack 只存在于当前任务结果；interactive 可以写入当前任务宿主显式提供、位于项目外的不可变
 generated-output artifact，但不得写入 Store、文件 Inbox、项目文件或 `AGENTS.md`。
 

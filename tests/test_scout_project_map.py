@@ -598,6 +598,43 @@ class ScoutProjectMapTests(unittest.TestCase):
         template_text = (SCRIPTS.parent / 'assets' / 'project-map.html').read_text(encoding='utf-8')
         self.assertIn('#__SCOUT_ROOT__ th,#__SCOUT_ROOT__ td{', template_text)
         self.assertIn('color:var(--sm-fg)}', template_text)
+        self.assertIn('function journeyCovers(', template_text)
+        self.assertIn('function renderAdviceChildren(', template_text)
+        self.assertNotIn('scrollIntoView(', template_text)
+
+        # 1a-punct. Question-mark journey titles do not emit double punctuation `？：`.
+        q_pack = copy.deepcopy(base_pack)
+        q_pack['project_result']['project_map']['journeys'][0]['label'] = '第一次说明，下次是否还要再说？'
+        q_pack['review_pack_hash'] = v.review_pack_hash(q_pack)
+        q_brief = render_conversation_brief(q_pack)
+        self.assertIn('第一次说明，下次是否还要再说？', q_brief)
+        self.assertNotIn('？：', q_brief)
+
+        # 1a-mermaid-deep. Iterative mermaid_map handles a 1,050-node containment chain and multi-parent contains edges.
+        deep_nodes = [{
+            'id': f'n_{i}', 'label': f'Node {i}', 'kind': 'component',
+            'summary': 'chain', 'owner': 'o',
+            'claims': [{'layer': 'design', 'environment': 'local', 'statement': 's', 'evidence_refs': ['owner:a']}],
+            'evidence_refs': ['owner:a'], 'card_ids': [],
+        } for i in range(1050)]
+        deep_edges = [{
+            'id': f'e_{i}', 'source': f'n_{i}', 'target': f'n_{i + 1}', 'kind': 'contains',
+            'label': 'contains',
+            'claims': [{'layer': 'design', 'environment': 'local', 'statement': 's', 'evidence_refs': ['owner:a']}],
+            'evidence_refs': ['owner:a'], 'card_ids': [],
+        } for i in range(1049)]
+        # Add a multi-parent contains edge to verify parent gets inner node inside sg_<id>.
+        deep_edges.append({
+            'id': 'e_shared', 'source': 'n_0', 'target': 'n_2', 'kind': 'contains',
+            'label': 'shared',
+            'claims': [{'layer': 'design', 'environment': 'local', 'statement': 's', 'evidence_refs': ['owner:a']}],
+            'evidence_refs': ['owner:a'], 'card_ids': [],
+        })
+        deep_lines = project_map.mermaid_map({'nodes': deep_nodes, 'edges': deep_edges}, layered=True)
+        joined_deep = '\n'.join(deep_lines)
+        self.assertIn('subgraph sg_n0["Node 0"]', joined_deep)
+        self.assertIn('n0["Node 0"]', joined_deep)
+        self.assertIn('n0 -.->', joined_deep)
 
         # 1b. Malformed {"project_result": None} fails cleanly with ContractError instead of AttributeError.
         with tempfile.TemporaryDirectory() as tmp:
