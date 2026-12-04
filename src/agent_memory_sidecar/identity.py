@@ -26,15 +26,7 @@ def resolve_identity(cwd: str | None = None) -> ProjectIdentity:
     )
 
 
-def default_store_path(cwd: str | None = None) -> Path:
-    identity = resolve_identity(cwd)
-    return Path(identity.scope_key) / ".agent-memory" / "memory.sqlite"
-
-
 def _git_value(args: list[str], cwd: Path) -> str | None:
-    # Warm Quiet Runtime prompts use their cached session identity and never
-    # call this function. Keep the relatively expensive process module out of
-    # that per-prompt import path.
     import subprocess
 
     try:

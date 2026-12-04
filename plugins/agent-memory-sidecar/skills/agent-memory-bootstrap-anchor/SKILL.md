@@ -1,11 +1,11 @@
 ---
 name: agent-memory-bootstrap-anchor
-description: Install Agent Memory from a verified immutable GitHub Release or run four-host L1 global instruction sync when the user says “同步并部署本机 Agent Memory”. Use only for explicit installation, cold start, upgrade, or global instruction sync; not ordinary project work.
+description: Cold-start installer verifying an immutable Agent Memory GitHub Release before installing Core and the shared four-host lly-memory Skill, or running global instruction sync when the user says “同步并部署本机 Agent Memory”. Not for daily coding or rule tasks (use lly-memory).
 ---
 
-# Agent Memory Thin Cold-Start Anchor (v2)
+# Agent Memory Thin Cold-Start Anchor (v3)
 
-Single-source cold-start entry exposed by Codex, Claude Code, and Pi. It never embeds Core logic or acts as a behavior Owner.
+Single-source cold-start entry for fresh workstations. Once `agent-memory setup --apply` completes, daily usage runs through the shared four-host `lly-memory` Skill (`~/.agents/skills/lly-memory` + `~/.claude/skills/lly-memory`), with zero per-turn hooks or SQLite state.
 
 ## Prerequisite
 
@@ -15,23 +15,16 @@ Requires Python 3.11+ and an authenticated GitHub CLI (`gh`, supporting the `isI
 
 Run from this skill directory:
 
-- **Codex workstation (L1 sync + Codex L3)**:
-  ```sh
-  python -B scripts/install.py bootstrap --apply
-  ```
-- **Pi, Claude Code, or Antigravity only (L1 sync only — never installs Codex Hooks)**:
-  ```sh
-  python -B scripts/install.py bootstrap --apply --l1-only
-  ```
+```sh
+python -B scripts/install.py bootstrap --apply [--global-rules-source <clean-git-dir>]
+```
 
-Pass `--version vX.Y.Z` for an explicit tag, or `--global-rules-source <clean-git-dir>` on Codex when binding a private canonical `global/AGENTS.md` repository. `install.py` verifies `isDraft=false`, `isPrerelease=false`, `isImmutable=true`, remote tag->commit resolution, `SHA256SUMS`, `release-manifest.json`, and the manifest-selected wheel SHA-256 before installing Core. On `release_resolution_blocked`, stop immediately without falling back to a branch or unverified checkout. On `installed_setup_failed`, inspect the returned `detail` (for example, `migration_required` with `upgrade_bridge: "v0.8.0"`, or `pending_transaction_present`) without deleting originals.
+Pass `--version vX.Y.Z` for an explicit tag, or `--l1-only` to install the Core wheel without running `setup --apply`. `install.py` verifies `isDraft=false`, `isPrerelease=false`, `isImmutable=true`, remote tag->commit resolution, `SHA256SUMS`, `release-manifest.json`, and the wheel SHA-256 before installing Core. On `release_resolution_blocked`, stop immediately without falling back to a branch or unverified checkout.
 
-## 2. Four-host L1 global instruction sync
-
-Invoke through Python so `Scripts/` on `PATH` is never required:
+## 2. Four-host global instruction sync
 
 1. Preview: `python -B -m agent_memory_sidecar sync --dry-run` (pass `--source`, `--codex-home`, `--pi-agent-dir`, `--claude-home`, `--antigravity-home` explicitly for first enrollment; Claude `CLAUDE.md` and Antigravity `01/02` `<= 24,000 B` rules always require explicit enrollment).
 2. Apply only after reviewing the plan: `python -B -m agent_memory_sidecar sync --apply --plan-hash <returned-plan-hash>`.
 3. For authorized Claude or Antigravity exit: use `--unenroll-claude` or `--unenroll-antigravity` (preview -> approve -> `--apply --plan-hash`).
 
-Report source commit, per-host updated/unchanged readback, required session reload, and that other devices and model adoption remain unverified. Never install Codex Hooks on Pi, Claude Code, or Antigravity.
+Report source commit, per-host updated/unchanged readback, required session reload, and that other devices and model adoption remain unverified.

@@ -69,6 +69,7 @@ def compute_expected_files(root: Path, *, core: str, plugin: str) -> dict[Path, 
 
     put_text("pyproject.toml", _sub_once(text_of("pyproject.toml"), r'^version\s*=\s*"[^"]+"', f'version = "{core}"', "pyproject.version"))
     put_text("src/agent_memory_sidecar/__init__.py", _sub_once(text_of("src/agent_memory_sidecar/__init__.py"), r'^__version__\s*=\s*"[^"]+"', f'__version__ = "{core}"', "init.__version__"))
+    put_text("skills/lly-memory/SKILL.md", _sub_once(text_of("skills/lly-memory/SKILL.md"), r'^  version:\s*\S+', f"  version: {core}", "skills/lly-memory/SKILL.md"))
     for rel in (
         "plugins/agent-memory-sidecar/.codex-plugin/plugin.json",
         "plugins/agent-memory-sidecar/.claude-plugin/plugin.json",

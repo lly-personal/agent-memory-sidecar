@@ -54,13 +54,14 @@ class CliDailyOnlyAndReleaseVersionTests(unittest.TestCase):
         self.assertEqual("agent_memory_result_v1", payload["contract_version"])
         self.assertEqual("error", payload["status"])
         self.assertEqual("invalid_request", payload["error"]["code"])
-        self.assertEqual("unknown command; expected rule or doctor", payload["error"]["message"])
+        self.assertEqual("unknown command; expected rule, digest, or doctor", payload["error"]["message"])
 
     def test_retired_proposal_and_cutover_commands_are_rejected(self) -> None:
         for argv in (
             ["proposal", "create", "--source-event", "user_prompt:e", "--from-json", "{}"],
             ["maintenance", "core-cutover", "--dry-run"],
             ["rule", "deploy-bundle", "--from-json", "{}", "--approval-ref", "user_prompt:e"],
+            ["rule", "apply", "--from-json", "{}", "--approval-ref", "user_prompt:e"],
         ):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -122,7 +123,15 @@ class CoreSecurityAndPreflightRegressionTests(unittest.TestCase):
             real_home.mkdir()
             alias_home = root / "alias-home"
             _make_dir_alias(alias_home, real_home, self)
-            with mock.patch.dict(os.environ, {"CODEX_HOME": str(alias_home)}):
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "CODEX_HOME": str(alias_home),
+                    "AGENT_MEMORY_STATE_DIR": str(root / "state"),
+                    "AGENT_MEMORY_SKILL_ROOT": str(root / "skills"),
+                    "CLAUDE_CONFIG_DIR": str(root / "claude"),
+                },
+            ):
                 with self.assertRaises(CoreError) as ctx:
                     setup(apply=False, identity=resolve_identity(str(root)))
                 self.assertEqual("store_unsafe", ctx.exception.code)
@@ -133,7 +142,7 @@ class CoreSecurityAndPreflightRegressionTests(unittest.TestCase):
             project = root / "project"
             project.mkdir()
             codex_home = root / "codex"
-            skills = root / "skills"
+            state_dir = root / "state"
             fake_home = root / "home"
             fake_home.mkdir()
             env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
@@ -141,41 +150,36 @@ class CoreSecurityAndPreflightRegressionTests(unittest.TestCase):
             with (
                 mock.patch.dict(os.environ, env, clear=True),
                 mock.patch.object(Path, "home", return_value=fake_home),
-                mock.patch("agent_memory_sidecar.skill.default_user_skill_root", return_value=skills),
-                mock.patch("agent_memory_sidecar.codex_integration.legacy_shared_skill_root", return_value=root / "legacy"),
             ):
                 identity = resolve_identity(str(project))
-                self.assertEqual("ok", setup(apply=True, identity=identity)["status"])
+                self.assertEqual("ok", setup(apply=True, identity=identity, state_dir=state_dir)["status"])
 
-                # 1. Interrupted rule transaction journal beside memory.sqlite
-                tx_root = codex_home / "agent-memory-sidecar" / "transactions"
+                # 1. Interrupted rule transaction journal
+                tx_root = state_dir / "transactions"
                 tx_root.mkdir(parents=True)
-                # Non-directory stray file and retired .cleanup-tx_* must NOT falsely block setup/doctor.
                 (tx_root / "note.txt").write_text("stray", encoding="utf-8")
                 (tx_root / ".cleanup-tx_old").mkdir()
-                self.assertEqual("ready", setup(apply=False, identity=identity)["status"])
-                with mock.patch("agent_memory_sidecar.database.secure_store_location", side_effect=AssertionError("doctor must stay read-only")):
-                    self.assertEqual("ok", doctor(identity=identity)["status"])
+                self.assertEqual("ready", setup(apply=False, identity=identity, state_dir=state_dir)["status"])
+                self.assertEqual("ok", doctor(identity=identity, state_dir=state_dir)["status"])
 
                 tx_dir = tx_root / "tx_interrupted"
                 tx_dir.mkdir(parents=True)
                 (tx_dir / "manifest.json").write_text("{}", encoding="utf-8")
                 with self.assertRaises(CoreError) as raised:
-                    setup(apply=False, identity=identity)
+                    setup(apply=False, identity=identity, state_dir=state_dir)
                 self.assertEqual("pending_transaction_present", raised.exception.code)
-                with mock.patch("agent_memory_sidecar.database.secure_store_location", side_effect=AssertionError("doctor must stay read-only")):
-                    report = doctor(identity=identity)
+                report = doctor(identity=identity, state_dir=state_dir)
                 self.assertEqual("error", report["status"])
                 self.assertTrue(any(e["code"] == "pending_transaction_present" for e in report["errors"]))
                 self.assertTrue((tx_dir / "manifest.json").is_file())
                 shutil.rmtree(tx_root)
 
                 # 2. Interrupted global instruction sync recovery journal
-                sync_recovery = fake_home / ".agents" / "agent-memory" / "instruction-sync-recovery.json"
-                sync_recovery.parent.mkdir(parents=True)
+                sync_recovery = state_dir / "instruction-sync-recovery.json"
+                sync_recovery.parent.mkdir(parents=True, exist_ok=True)
                 sync_recovery.write_text("{}", encoding="utf-8")
                 with self.assertRaises(CoreError) as raised_sync:
-                    setup(apply=False, identity=identity)
+                    setup(apply=False, identity=identity, state_dir=state_dir)
                 self.assertEqual("pending_transaction_present", raised_sync.exception.code)
                 self.assertTrue(sync_recovery.is_file())
 

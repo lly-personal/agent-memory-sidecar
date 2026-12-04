@@ -313,11 +313,11 @@ def smoke_install(wheel: Path) -> None:
         skills = Path(temporary) / "skills"
         run([str(py), "-B", "-c", "from pathlib import Path; import sys; from agent_memory_sidecar.skill import install_skill; install_skill(root=Path(sys.argv[1]))", str(skills)], cwd=env_dir)
         skill_out = run(
-            [str(py), "-B", "-S", str(skills / "agent-memory" / "scripts" / "agent-memory.py"), "--help"],
+            [str(py), "-B", "-S", str(skills / "lly-memory" / "scripts" / "agent-memory.py"), "--help"],
             cwd=Path(temporary),
             env={k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}},
         )
-        require("{rule,doctor}" in skill_out, "release_installed_skill_cli_smoke_failed")
+        require("{rule,digest,doctor}" in skill_out, "release_installed_skill_cli_smoke_failed")
 
 
 def smoke_install_sdist(sdist: Path) -> None:
@@ -342,7 +342,7 @@ def inspect_core_archives(wheel: Path, sdist: Path, version: str) -> None:
     with tarfile.open(sdist, "r:gz") as archive:
         names = archive.getnames()
         require(any(n.endswith("/LICENSE") for n in names) and any(n.endswith("/src/agent_memory_sidecar/cli.py") for n in names), "release_sdist_core_missing")
-        forbidden = ("/tests/", "/plugins/", "/.agents/", "/docs/", "/scripts/", "/specs/")
+        forbidden = ("/tests/", "/plugins/", "/.agents/", "/docs/", "/scripts/", "/skills/", "/specs/")
         require(not any(any(tok in f"/{n}" for tok in forbidden) for n in names), "release_sdist_boundary_invalid")
 
 
@@ -412,6 +412,8 @@ def inspect_portable(*, portable: Path, source_manifest: dict[str, Any]) -> None
                 "plugins/agent-memory-sidecar/.claude-plugin/plugin.json",
                 "plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/SKILL.md",
                 "plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py",
+                "skills/lly-memory/SKILL.md",
+                "skills/lly-memory/agents/openai.yaml",
                 "source-manifest.json",
                 "plugins/agent-memory-sidecar/source-manifest.json",
                 "specs/public-authority-cutover-v1.md",
@@ -495,6 +497,7 @@ def build(*, output: Path, repository_url: str, source_ref: str, root: Path = RO
                 root / ".claude-plugin" / "marketplace.json",
                 root / ".agents" / "plugins" / "marketplace.json",
                 root / "plugins" / "agent-memory-sidecar",
+                root / "skills" / "lly-memory",
                 root / "docs" / "specs",
                 root / "specs" / "agent-memory-core-v1.md",
                 root / "specs" / "global-instruction-sync-v1.md",

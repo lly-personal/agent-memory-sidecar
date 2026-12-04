@@ -2,6 +2,7 @@
 
 | Release lane | Core | Plugin | Bootstrap | Scout | Review Pack | Python |
 |---|---:|---:|---:|---:|---:|---|
+| v3.0.0 | 3.0.0 | 3.0.0 | retired | retired | retired | 3.11–3.13 |
 | v2.0.0 | 2.0.0 | 2.0.0 | retired | retired | retired | 3.11–3.13 |
 | v0.8.0 | 0.8.0 | 1.13.0 | 2.7.0 | 5.21.0 | v8 | 3.11–3.13 |
 | v0.7.7 | 0.7.7 | 1.12.7 | 2.6.4 | 5.20.4 | v8 | 3.11–3.13 |
@@ -174,25 +175,27 @@ Core 0.7.3 closes post-delivery peer-review findings from `v0.7.2`: restricts `d
 
 Core 2.0.0 and Plugin 2.0.0 execute ADR 0085 ablation and UX convergence: retire `global-owner-scout`, `agent-memory-workstation-bootstrap`, `engineering-contract-review`, `scripts/deploy_multihost.py`, `core_cutover.py`, duplicate `.agents/skills/agent-memory-bootstrap-anchor`, passive `AMBIENT_V4` per-turn prompt injection, `proposal` CLI ceremonies, and 32-hex `selection_token` Scout bundles; elevate L1 multi-host sync to top-level `agent-memory sync` (keeping `instructions sync` alias); converge L3 Codex-only commands to `rule list | plan | apply | revoke` with Unified Diff + 8 KiB budget bars and `--format human|json`; slim Codex ingress hook to `<=48 B` pure `approval_ref`; preserve the Core v1 seven-table SQLite schema unchanged for zero-migration Windows/macOS upgrades; add read-only dirty-journal preflight checks in `setup` and `doctor`; and replace dual 488-line resolvers with one `<=200`-line single-source `install.py` thin anchor. Pre-Core-v1 (`< v0.3.0`) stores upgrade via immutable `v0.8.0` first. Natural-use adoption rows remain separate from engineering release gates.
 
+Core 3.0.0 and Plugin 3.0.0 execute ADR 0086 first-principles ablation and four-host isomorphic convergence (superseding ADR 0083's Codex-only L3 lockout): retire the seven-table SQLite `CoreDatabase`, `authorization.py`, `runtime_hook.py`, `runtime_ledger.py`, `runtime_package.py` (`.pyz`), and per-turn Codex `UserPromptSubmit`/`compact` hooks; open `agent-memory rule list | plan | apply | revoke` equally across Codex, Pi, Claude Code, and Antigravity using deterministic `--plan-hash` verification under `lock_paths()` exclusive file locks; decouple `editable_source_root` from remote sync snapshots in `instruction-sync.json` (`global_instruction_sync_v2`) while atomically updating `editable_source_root/global/AGENTS.md` and all enrolled local host targets together; add bounded read-only `agent-memory digest --workspace <dir>` for cross-host session retrospection and six-outcome owner routing; and ship the shared four-host on-demand Skill `lly-memory` (`~/.agents/skills/lly-memory` + `~/.claude/skills/lly-memory`) with safe legacy Store/Hook decommission in `setup --apply`.
+
 ## Core User Journey Status (Anti-Snowball Freeze Gate)
 
 | Journey | Status | Last Real Evidence | Freeze Rule |
 |---|---|---|---|
-| 显式记住（Codex L3） | `UNVERIFIED_SINCE v0.5.4` | Isolated CLI/Hook pass (`v2.0.0` burden reduction); natural Desktop UX pending | No new Core rule-write schema or host expansion while unverified `>= 2` releases |
-| 被动建议与确认（Codex L3） | Retired (`v2.0.0`, ADR 0085) | Retired by user decision B1 (`v0.8.0` historical anchor) | Passive per-turn ambient discovery retired |
-| 真实撤销与新任务生效（Codex L3） | `UNVERIFIED_SINCE v0.5.4` | Isolated CLI/Hook pass (`v2.0.0` burden reduction); natural Desktop UX pending | Only bugfixes and burden reduction allowed until observed naturally |
-| Scout 首次阅读、视图与续接（L2） | Retired (`v2.0.0`, ADR 0085) | Retired by user decision A1 (`v0.8.0` historical anchor) | Project review delegated to standalone product/audit tools |
+| 显式记住与归并（四宿主同构 L3） | `UNVERIFIED_SINCE v0.5.4` | `v3.0.0` burden-reduction & ADR 0086 convergence pass; natural multi-host UX pending | Only bugfixes and burden reduction allowed until observed naturally |
+| 被动建议与确认 | Retired (`v2.0.0`, ADR 0085) | Retired by user decision B1 (`v0.8.0` historical anchor) | Passive per-turn ambient discovery retired |
+| 真实撤销与新任务生效（四宿主同构 L3） | `UNVERIFIED_SINCE v0.5.4` | `v3.0.0` burden-reduction & ADR 0086 convergence pass; natural multi-host UX pending | Only bugfixes and burden reduction allowed until observed naturally |
+| 按需会话复盘与六态分流（`lly-memory` / `digest`） | `UNVERIFIED_SINCE v3.0.0` | Isolated 4-host CLI/MCP verification pass; natural daily UX pending | No new wire schemas while unverified `>= 2` releases |
 
-- **Freeze Policy**: Allowed active states are strictly `VERIFIED_NATURAL`, `REJECTED`, and `UNVERIFIED_SINCE <ver>`. Whenever any active journey is `REJECTED` or unverified across `>= 2` releases, new `*_vN` contracts and new host expansions on that surface are frozen (bugfixes and cognitive-burden reduction remain allowed) until natural use produces same-identity evidence. Never ask the user to perform artificial acceptance drills solely to unfreeze a row.
+- **Freeze Policy**: Allowed active states are strictly `VERIFIED_NATURAL`, `REJECTED`, and `UNVERIFIED_SINCE <ver>`. Whenever any active journey is `REJECTED` or unverified across `>= 2` releases, new `*_vN` contracts on that surface are frozen (bugfixes and user-authorized cognitive-burden / state-machine ablations such as ADR 0086's `rule_plan_hash_v1` and internal `instruction_transaction_v3` remain allowed) until natural use produces same-identity evidence. Never ask the user to perform artificial acceptance drills solely to unfreeze a row.
 
-## Multi-Host Capability Ladder & L3 ADR Gate
+## Multi-Host Isomorphic Capability Matrix (ADR 0086)
 
-| Level | Capability | Codex | Pi | Claude Code | Antigravity |
+| Surface | Capability | Codex | Pi | Claude Code | Antigravity |
 |---|---|---|---|---|---|
-| **Level 1** | On-demand global instruction sync (`agent-memory sync` / `instructions sync`) | Active (`~/.codex/AGENTS.md`) | Active (`AGENTS.md` + registry) | Active (explicit opt-in `~/.claude/CLAUDE.md` + registry) | Active (explicit opt-in two-file `rules/01-global-charter.md` + `02-confirmed-rules.md`, `<= 24 KB` each) |
-| **Level 2** | Read-only Scout | Retired in `v2.0.0` (`v0.8.0` anchor) | Retired in `v2.0.0` | Retired in `v2.0.0` | Retired in `v2.0.0` |
-| **Level 3** | Rule approval & `AGENTS.md` mutation (`rule list / plan / apply / revoke`) | Active (Core CLI + slimmed `<=48 B` Hook; `$CODEX_HOME/skills/agent-memory`) | **Blocked pending ADR** | **Blocked pending ADR** | **Blocked pending ADR** |
+| **Sync** | On-demand global instruction sync (`agent-memory sync`) | Active (`~/.codex/AGENTS.md`) | Active (`~/.pi/agent/AGENTS.md`) | Active (explicit opt-in `~/.claude/CLAUDE.md`) | Active (explicit opt-in two-file `config/rules/01-global-charter.md` + `02-confirmed-rules.md`, `<= 24 KB` each) |
+| **Digest & Retro** | Workspace-bounded session retrospection (`agent-memory digest` + `lly-memory`) | Active (`~/.agents/skills/lly-memory`) | Active (`~/.agents/skills/lly-memory` + `/tree` branch walk) | Active (`~/.claude/skills/lly-memory`) | Active (`~/.agents/skills/lly-memory` + native T3 MCP threads) |
+| **Rule** | Locked Diff planning, apply & revoke (`agent-memory rule list/plan/apply/revoke --plan-hash`) | Active (`lock_paths` + `plan_hash`) | Active (`lock_paths` + `plan_hash`) | Active (`lock_paths` + `plan_hash`) | Active (`lock_paths` + `plan_hash` + `<= 24 KB` guard) |
 
-- **Mandatory ADR Gate before Level 3 for Pi / Claude Code / Antigravity**: No non-Codex rule-write path or confirmation Hook may be introduced until a new accepted ADR defines an unforgeable host-native confirmation primitive bound to runtime identity. Keyword/natural-language matching, agent-answerable TTY prompts, or model self-reporting are explicitly forbidden.
-- **v2.0 Ablation & Historical Anchor (ADR 0085)**: Scout, Workstation Bootstrap, Engineering Contract Review, passive `AMBIENT_V4` discovery, and `core-cutover` are retired in `v2.0.0` (`v0.8.0` remains the immutable historical rollback and pre-Core-v1 two-hop upgrade anchor).
-- **Engineering vs. Natural-Use Gate**: Burden-reduction releases qualify on automated invariant tests, Windows/POSIX containment & ACL tests, clean-room sandbox execution, and cross-family blind review; `VERIFIED_NATURAL` remains independently governed by real daily usage.
+- **ADR 0086 Governance Boundary**: Under the single-user same-UID threat model, per-turn SQLite event hooks are retired in favor of explicit foreground user confirmation (native confirmation UI card where available, such as T3 `ask_question`, or explicit user reply after inspecting `rule plan`'s Unified Diff and `8,192 B` budget bar) combined with deterministic `--plan-hash` verification under `lock_paths()` and Git history rollback.
+- **Historical Anchors (ADR 0085 & ADR 0086)**: `v0.8.0` remains the immutable historical rollback for retired Scout/Bootstrap and pre-Core-v1 two-hop Store migration; `v2.0.0` remains the immutable anchor for the last SQLite/Hook runtime.
+- **Engineering vs. Natural-Use Gate**: Releases qualify on automated invariant tests, Windows/POSIX containment & ACL tests, clean-room sandbox execution, and cross-family blind review; `VERIFIED_NATURAL` remains independently governed by real daily usage.

@@ -1,6 +1,6 @@
 # ADR 0083：多宿主三阶能力阶梯与 L3 宿主确认门槛
 
-- 状态：Accepted
+- 状态：Superseded by [ADR 0086](0086-v3-four-host-isomorphic-convergence.zh.md)（2026-12-04）
 - 日期：2026-11-16
 - 范围：Codex、Pi、Claude Code、Antigravity 的跨宿主能力分层与准入门槛；不新增 Pi/Claude/Antigravity 规则写入代码或 Hook。
 

@@ -94,12 +94,17 @@ class InstructionRepository:
         self,
         *,
         codex_home: Path | str | None = None,
+        state_dir: Path | str | None = None,
         lock_root: Path | str | None = None,
     ) -> None:
         configured = os.environ.get("CODEX_HOME")
         self.codex_home = Path(
             codex_home if codex_home is not None else configured or Path.home() / ".codex"
         ).expanduser().absolute()
+        env_state = os.environ.get("AGENT_MEMORY_STATE_DIR")
+        self.state_dir = logical_absolute(
+            state_dir if state_dir is not None else (env_state or (Path.home() / ".agents" / "agent-memory"))
+        )
         self._lock_root: Path | None = (
             Path(lock_root).expanduser().resolve(strict=False)
             if lock_root is not None
@@ -109,17 +114,67 @@ class InstructionRepository:
     @property
     def lock_root(self) -> Path:
         if self._lock_root is None:
-            self._lock_root = (
-                Path(tempfile.gettempdir()) / "agent-memory-sidecar-instruction-locks"
-            ).expanduser().resolve(strict=False)
+            self._lock_root = (self.state_dir / "locks").expanduser().resolve(strict=False)
         return self._lock_root
+
+    def _sync_state_record(self) -> dict[str, object] | None:
+        cfg = self.state_dir / "instruction-sync.json"
+        existed, raw = read_physical_regular_bytes(
+            cfg,
+            allow_missing_parent=True,
+            unsafe_code="instruction_sync_state_invalid",
+        )
+        if not existed:
+            return None
+        import json
+
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, ValueError) as exc:
+            raise CoreError(
+                "instruction_sync_state_invalid",
+                "instruction-sync.json is invalid",
+                path=str(cfg),
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise CoreError(
+                "instruction_sync_state_invalid",
+                "instruction-sync.json must be a JSON object",
+                path=str(cfg),
+            )
+        return parsed
 
     def target_path(self, *, target: InstructionTarget, identity: ProjectIdentity) -> Path:
         if target == "global_agents":
+            state_doc = self._sync_state_record()
+            if state_doc:
+                editable = state_doc.get("editable_source_root")
+                if isinstance(editable, str) and editable.strip():
+                    candidate = logical_absolute(editable) / "global" / "AGENTS.md"
+                    if candidate.is_file():
+                        return candidate
+                targets = state_doc.get("targets")
+                if isinstance(targets, dict):
+                    for host_key, rel in (("codex", "AGENTS.md"), ("pi", "AGENTS.md")):
+                        host_dir = targets.get(host_key)
+                        if isinstance(host_dir, str) and host_dir.strip():
+                            cand = logical_absolute(host_dir) / rel
+                            if cand.is_file():
+                                return cand
             return self.codex_home / "AGENTS.md"
         return logical_absolute(identity.scope_key) / "AGENTS.md"
 
     def override_path(self, *, target: InstructionTarget, identity: ProjectIdentity) -> Path:
+        if target == "global_agents":
+            state_doc = self._sync_state_record()
+            if state_doc and isinstance(state_doc.get("targets"), dict):
+                for host_key in ("codex", "pi"):
+                    host_dir = state_doc["targets"].get(host_key)  # type: ignore[index]
+                    if isinstance(host_dir, str) and host_dir.strip():
+                        ov = logical_absolute(host_dir) / "AGENTS.override.md"
+                        if _nonempty(ov):
+                            return ov
+            return self.codex_home / "AGENTS.override.md"
         return self.target_path(target=target, identity=identity).with_name("AGENTS.override.md")
 
     def read_target(self, *, target: InstructionTarget, identity: ProjectIdentity) -> DocumentSnapshot:

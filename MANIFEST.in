@@ -7,6 +7,7 @@ prune .github
 prune docs
 prune plugins
 prune scripts
+prune skills
 prune specs
 prune templates
 prune tests
