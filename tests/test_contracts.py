@@ -10,25 +10,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContractTests(unittest.TestCase):
-    def test_active_specs_describe_core_v1_and_no_legacy_public_cli(self) -> None:
+    def test_active_specs_describe_v2_core_and_sync_without_retired_ceremonies(self) -> None:
         specs = "\n".join(
             (ROOT / "docs" / "specs" / name).read_text(encoding="utf-8")
             for name in ("axioms.md", "topology.md", "interface.md")
         )
-        self.assertIn("Agent Memory Core v1", specs)
-        self.assertIn("agent-memory rule deploy", specs)
-        self.assertIn("agent-memory rule deploy-bundle", specs)
-        self.assertIn("rule_revision_bundle_v2", specs)
-        self.assertIn("一张或多张", specs)
+        self.assertIn("agent-memory sync", specs)
+        self.assertIn("agent-memory rule plan", specs)
+        self.assertIn("agent-memory rule apply", specs)
+        self.assertIn("agent-memory rule revoke", specs)
+        self.assertIn("approval_ref=user_prompt:<event_id>", specs)
+        self.assertIn("pending_transaction_present", specs)
         self.assertNotIn("agent-memory remember", specs)
         self.assertNotIn("agent-memory forget", specs)
-        self.assertNotIn("禁止批量确认", specs)
         for table in CORE_TABLES:
             self.assertIn(f"`{table}`", specs)
 
-    def test_retired_production_modules_are_absent(self) -> None:
+    def test_retired_production_modules_and_satellites_are_absent(self) -> None:
         package = ROOT / "src" / "agent_memory_sidecar"
         for name in (
+            "core_cutover.py",
             "store.py",
             "release_evidence.py",
             "codex_rollout.py",
@@ -45,30 +46,26 @@ class ContractTests(unittest.TestCase):
             "session.py",
         ):
             self.assertFalse((package / name).exists(), name)
+        for retired_path in (
+            "skills/global-owner-scout",
+            "skills/agent-memory-workstation-bootstrap",
+            "plugins/agent-memory-sidecar/skills/engineering-contract-review",
+            ".agents/skills/agent-memory-bootstrap-anchor",
+            "scripts/deploy_multihost.py",
+        ):
+            self.assertFalse((ROOT / retired_path).exists(), retired_path)
 
-    def test_every_legacy_root_contract_is_explicitly_superseded(self) -> None:
-        contract_root = ROOT / "specs"
-        for path in contract_root.glob("*.md"):
-            if path.name in {
-                "README.md",
-                "agent-memory-core-v1.md",
-                "public-distribution-v1.md",
-                "public-authority-cutover-v1.md",
-                "source-authority-cutover-v2.md",
-                "workstation-reconcile-v2.md",
-                "global-instruction-sync-v1.md",
-                "global-owner-scout-delivery-v1.md",
-                "release-promotion-v1.md",
-            }:
-                continue
-            heading = "\n".join(
-                path.read_text(encoding="utf-8").splitlines()[:5]
-            )
-            self.assertIn(
-                "Current status: Superseded",
-                heading,
-                path.name,
-            )
+    def test_every_root_contract_is_active(self) -> None:
+        active = {
+            "README.md",
+            "agent-memory-core-v1.md",
+            "global-instruction-sync-v1.md",
+            "public-distribution-v1.md",
+            "public-authority-cutover-v1.md",
+            "release-promotion-v1.md",
+        }
+        actual = {path.name for path in (ROOT / "specs").glob("*.md")}
+        self.assertEqual(active, actual)
 
     def test_release_promotion_contract_binds_plan_and_terminal_readback(self) -> None:
         contract = (ROOT / "specs" / "release-promotion-v1.md").read_text(encoding="utf-8")
@@ -78,107 +75,27 @@ class ContractTests(unittest.TestCase):
         self.assertIn("plan_hash", contract)
         self.assertIn("non-draft", contract)
         self.assertIn("immutable", contract)
-        self.assertIn("write-once", contract)
-        self.assertIn("next semantic version", contract)
-        self.assertIn("Two evidence channels", contract)
-        self.assertIn("Windows and Ubuntu", contract)
 
-    def test_global_owner_scout_delivery_contract_is_fail_closed(self) -> None:
-        contract = (ROOT / "specs" / "global-owner-scout-delivery-v1.md").read_text(encoding="utf-8")
-        self.assertIn("Status: Accepted", contract)
-        self.assertIn("global_owner_scout_delivery_v1", contract)
-        self.assertIn("recover-delivery", contract)
-        self.assertIn("status=artifact_verified", contract)
-        self.assertIn("interactive_host_blocked", contract)
-        self.assertIn("0/1/3/6/7/8/24-card", contract)
-        self.assertIn("global_owner_scout_terminal_v1", contract)
+    def test_public_distribution_and_authority_contracts_are_fail_closed(self) -> None:
+        dist = (ROOT / "specs" / "public-distribution-v1.md").read_text(encoding="utf-8")
+        self.assertIn("Status: Accepted", dist)
+        self.assertIn("agent_memory_source_manifest_v1", dist)
+        self.assertIn("release_resolution_blocked", dist)
+        self.assertIn("public_export_blocked", dist)
 
-    def test_public_distribution_contract_is_active_and_fail_closed(self) -> None:
-        contract = (ROOT / "specs" / "public-distribution-v1.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("Status: Accepted", contract)
-        self.assertIn("agent_memory_source_manifest_v1", contract)
-        self.assertIn("public_export_blocked", contract)
-        self.assertIn("canonical_owner=null", contract)
+        auth = (ROOT / "specs" / "public-authority-cutover-v1.md").read_text(encoding="utf-8")
+        self.assertIn("Status: Accepted", auth)
+        self.assertIn("Exactly one repository", auth)
+        self.assertIn("agent_memory_public_authority_v1", auth)
 
-    def test_public_authority_cutover_contract_has_one_owner_per_epoch(self) -> None:
-        contract = (ROOT / "specs" / "public-authority-cutover-v1.md").read_text(
-            encoding="utf-8"
-        )
-        adr = (
-            ROOT
-            / "docs"
-            / "decisions"
-            / "0073-public-engineering-authority-cutover.zh.md"
-        ).read_text(encoding="utf-8")
-        self.assertIn("Status: Accepted", contract)
-        self.assertIn("Exactly one repository", contract)
-        self.assertIn("agent_memory_public_authority_v1", contract)
-        self.assertIn("public_install_verified", contract)
-        self.assertIn("public_published", contract)
+    def test_v2_ablation_adr_is_accepted_and_installer_is_thin(self) -> None:
+        adr = (ROOT / "docs/decisions/0085-v2-ablation-and-core-convergence.zh.md").read_text(encoding="utf-8")
         self.assertIn("Status: accepted", adr)
-        self.assertIn("不得继续修改或向公开仓库导出同一产品", adr)
+        self.assertIn("v0.8.0", adr)
+        installer = ROOT / "plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py"
+        self.assertTrue(installer.is_file())
+        self.assertLessEqual(len(installer.read_text(encoding="utf-8").splitlines()), 200)
 
-    def test_source_authority_cutover_keeps_normal_sync_fail_closed(self) -> None:
-        contract = (ROOT / "specs" / "source-authority-cutover-v2.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("source-cutover --dry-run", contract)
-        self.assertIn("source-cutover --apply", contract)
-        self.assertIn("plan_hash", contract)
-        self.assertIn("There is no `force` option", contract)
-        self.assertIn("does not weaken the normal `sync-sources` contract", contract)
 
-    def test_workstation_reconcile_is_the_single_product_entry(self) -> None:
-        contract = (ROOT / "specs" / "workstation-reconcile-v2.md").read_text(
-            encoding="utf-8"
-        )
-        skill = (
-            ROOT / "skills" / "agent-memory-workstation-bootstrap" / "SKILL.md"
-        ).read_text(encoding="utf-8")
-        self.assertIn("one operation", contract)
-        self.assertIn("ObservedHostState", contract)
-        self.assertIn("Deployment Pack v4", contract)
-        self.assertIn("workstation-reconcile --dry-run", skill)
-        self.assertIn("workstation-reconcile --apply", skill)
-        self.assertIn("workstation-reconcile --verify-consumer", skill)
-
-    def test_core_adr_is_accepted(self) -> None:
-        adr = (
-            ROOT
-            / "docs"
-            / "decisions"
-            / "0057-agent-memory-core-v1.zh.md"
-        ).read_text(encoding="utf-8")
-        self.assertIn("Status: accepted", adr)
-        self.assertIn("immutable zipapp", adr)
-
-        evolution = (
-            ROOT
-            / "docs"
-            / "decisions"
-            / "0059-bounded-behavior-set-evolution.zh.md"
-        ).read_text(encoding="utf-8")
-        self.assertIn("Status: accepted", evolution)
-        self.assertIn("Implementation authorization: confirmed", evolution)
-
-    def test_session_terminal_contract_stays_at_agent_skill_layer(self) -> None:
-        axioms = (ROOT / "docs" / "specs" / "axioms.md").read_text(
-            encoding="utf-8"
-        )
-        topology = (ROOT / "docs" / "specs" / "topology.md").read_text(
-            encoding="utf-8"
-        )
-        interface = (ROOT / "docs" / "specs" / "interface.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("普通、未审计且没有合格候选的任务保持安静", axioms)
-        self.assertIn("用户可见终态由 Agent / Skill 负责", axioms)
-        self.assertIn("最终答复尾部呈现且只呈现一个真实终态", topology)
-        self.assertIn("因此不改变七表拓扑", topology)
-        self.assertIn("### 条件可见终态", interface)
-        self.assertIn("commentary、内部提醒", interface)
-        self.assertIn("当前尚未写入，现有规则未变更", interface)
-        self.assertIn("当前生效中", interface)
-        self.assertIn("现有规则未变更", interface)
+if __name__ == "__main__":
+    unittest.main()

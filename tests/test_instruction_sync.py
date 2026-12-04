@@ -843,72 +843,43 @@ class InstructionSyncTests(unittest.TestCase):
         (self.state / "instruction-sync-recovery.json").write_text("{}")
         self.assert_error("instruction_sync_recovery_required")
 
-    def test_bootstrap_preserves_the_multihost_owner_snapshot(self):
-        from tests.test_global_owner_scout_v5 import load_module, MANAGED_SOURCES
-        managed = load_module("instruction_sync_bootstrap", MANAGED_SOURCES)
-        self.deploy()
-        bound = Path(sync._binding(self.codex)["source_root"])
-        self.assertEqual(bound, managed._current_owner_root(self.codex))
-        observed = managed.inspect_existing_checkout(bound)
-        preserved = managed._preserved_owner_identity(self.codex, observed)
-        self.assertEqual(observed["commit"], preserved["commit"])
-        specs = (managed.SourceSpec("sidecar", str(self.remote), "main", observed["commit"]),)
-        plan = managed._source_cutover_state(self.codex, specs)
-        self.assertEqual("keep_owner", plan["owner_action"])
-        self.assertFalse(any(change.startswith("canonical_owner:") for change in plan["changes"]))
-        self.assertEqual(observed["commit"], plan["desired"]["canonical_owner"]["commit"])
-        # Tampered enrollment cannot qualify a different Codex home.
-        config_path = self.state / "instruction-sync.json"
-        config = json.loads(config_path.read_bytes())
-        config["targets"]["codex"] = str(self.root / "other-home")
-        config_path.write_text(json.dumps(config))
-        with self.assertRaises(managed.BootstrapError):
-            managed._preserved_owner_identity(self.codex, observed)
+    def test_top_level_sync_cli_dry_run_apply_and_human_output(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = cli.main([
+                "sync", "--dry-run", "--source", str(self.source),
+                "--codex-home", str(self.codex), "--pi-agent-dir", str(self.pi),
+                "--state-dir", str(self.state),
+            ])
+        self.assertEqual(0, rc, out.getvalue())
+        plan = json.loads(out.getvalue())
+        self.assertEqual("sync", plan["operation"])
+        self.assertEqual("planned", plan["data"]["status"])
+        plan_hash = plan["data"]["plan_hash"]
 
-    def test_portable_entry_uses_verified_wheel_not_ambient_package(self):
-        project = Path(__file__).resolve().parents[1]
-        script = project / "skills/agent-memory-workstation-bootstrap/scripts/sync_instructions.py"
-        resolved = self.root / "resolved"
-        portable = resolved / "portable"
-        (portable / "core").mkdir(parents=True)
-        wheel = portable / "core" / "agent_memory_sidecar-fixture.whl"
-        built_wheel = os.environ.get("AGENT_MEMORY_SYNC_TEST_WHEEL")
-        if built_wheel:
-            wheel.write_bytes(Path(built_wheel).read_bytes())
-        else:
-            with zipfile.ZipFile(wheel, "w") as archive:
-                for source in (project / "src/agent_memory_sidecar").glob("*.py"):
-                    archive.write(source, "agent_memory_sidecar/" + source.name)
-        archive_path = resolved / "agent-memory-portable-fixture.zip"
-        with zipfile.ZipFile(archive_path, "w") as archive:
-            archive.write(wheel, "core/" + wheel.name)
-        (resolved / "resolution.json").write_text(json.dumps({"status": "verified", "portable_root": "portable",
-            "assets": {archive_path.name: {"sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest()}}}))
-        claude = self.root / "portable-claude"
-        claude.mkdir()
-        args = [sys.executable, "-B", str(script), "--portable-root", str(portable), "--source", str(self.source),
-                "--state-dir", str(self.state), "--codex-home", str(self.codex), "--pi-agent-dir", str(self.pi),
-                "--claude-home", str(claude)]
-        result = subprocess.run(args, capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        plan = json.loads(result.stdout)["data"]
-        result = subprocess.run([*args, "--apply", "--plan-hash", plan["plan_hash"]], capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual("reload_required", json.loads(result.stdout)["data"]["status"])
-        self.assertEqual((self.source / "global" / "AGENTS.md").read_bytes(), (claude / "CLAUDE.md").read_bytes())
-        exit_args = [sys.executable, "-B", str(script), "--portable-root", str(portable), "--unenroll-claude",
-                     "--state-dir", str(self.state)]
-        result = subprocess.run(exit_args, capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        exit_plan = json.loads(result.stdout)["data"]
-        result = subprocess.run([*exit_args, "--apply", "--plan-hash", exit_plan["plan_hash"]], capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual("unenrolled", json.loads(result.stdout)["data"]["status"])
-        self.assertFalse((claude / "CLAUDE.md").exists())
-        wheel.write_bytes(b"tampered")
-        result = subprocess.run(args, capture_output=True, text=True)
-        self.assertEqual(1, result.returncode)
-        self.assertEqual("instruction_sync_release_unverified", json.loads(result.stdout)["error"])
+        human_out = io.StringIO()
+        with redirect_stdout(human_out):
+            rc = cli.main([
+                "sync", "--dry-run", "--format", "human", "--source", str(self.source),
+                "--codex-home", str(self.codex), "--pi-agent-dir", str(self.pi),
+                "--state-dir", str(self.state),
+            ])
+        self.assertEqual(0, rc, human_out.getvalue())
+        self.assertIn("Sync status: planned", human_out.getvalue())
+        self.assertIn(plan_hash, human_out.getvalue())
+
+        apply_out = io.StringIO()
+        with redirect_stdout(apply_out):
+            rc = cli.main([
+                "sync", "--apply", "--plan-hash", plan_hash, "--source", str(self.source),
+                "--codex-home", str(self.codex), "--pi-agent-dir", str(self.pi),
+                "--state-dir", str(self.state),
+            ])
+        self.assertEqual(0, rc, apply_out.getvalue())
+        applied = json.loads(apply_out.getvalue())
+        self.assertEqual("reload_required", applied["data"]["status"])
+        self.assertEqual((self.source / "global" / "AGENTS.md").read_bytes(), (self.codex / "AGENTS.md").read_bytes())
+        self.assertEqual((self.source / "global" / "AGENTS.md").read_bytes(), (self.pi / "AGENTS.md").read_bytes())
 
     def test_existing_binding_admits_old_content_and_migrates_without_hooks(self):
         self.codex.mkdir()

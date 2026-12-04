@@ -3,14 +3,15 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
-import json
 import io
+import json
 import os
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import venv
@@ -31,7 +32,7 @@ GITHUB_REPOSITORY = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9
 SAFE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 ZIP_TIME = (2020, 1, 1, 0, 0, 0)
 NOISE_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
-NOISE_SUFFIXES = {".pyc", ".pyo", ".log"}
+NOISE_SUFFIXES = {".pyc", ".pyo", ".log", ".sqlite", ".db"}
 
 
 class ReleaseError(ValueError):
@@ -65,14 +66,10 @@ def run(
         )
     except subprocess.TimeoutExpired as exc:
         raise ReleaseError(f"release_command_timeout:{command[0]}") from exc
-    require(
-        len(result.stdout) <= 1_048_576 and len(result.stderr) <= 1_048_576,
-        "release_command_output_too_large",
-    )
+    require(len(result.stdout) <= 1_048_576 and len(result.stderr) <= 1_048_576, "release_command_output_too_large")
     if result.returncode:
         detail = (result.stderr or result.stdout).strip().splitlines()
-        suffix = detail[-1] if detail else ""
-        raise ReleaseError(f"release_command_failed:{command[0]}:{suffix}")
+        raise ReleaseError(f"release_command_failed:{command[0]}:{detail[-1] if detail else ''}")
     return result.stdout.strip()
 
 
@@ -94,70 +91,25 @@ def version_facts(root: Path = ROOT) -> dict[str, str]:
     init_text = (root / "src" / "agent_memory_sidecar" / "__init__.py").read_text(encoding="utf-8")
     init_match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', init_text, re.MULTILINE)
     require(init_match is not None and init_match.group(1) == core, "release_core_version_mismatch")
-    codex_plugin = json.loads(
-        (root / "plugins" / "agent-memory-sidecar" / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8")
-    )
-    plugin = codex_plugin["version"]
-    claude_plugin = json.loads(
-        (root / "plugins" / "agent-memory-sidecar" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
-    )
+    codex_plugin = json.loads((root / "plugins/agent-memory-sidecar/.codex-plugin/plugin.json").read_text(encoding="utf-8"))
+    plugin = str(codex_plugin["version"])
+    claude_plugin = json.loads((root / "plugins/agent-memory-sidecar/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
     require(
-        all(claude_plugin[key] == codex_plugin[key] for key in ("name", "version", "skills")),
+        all(claude_plugin[k] == codex_plugin[k] for k in ("name", "version", "skills")),
         "release_plugin_host_identity_mismatch",
     )
-    claude_entry = json.loads((root / '.claude-plugin/marketplace.json').read_text(encoding='utf-8'))['plugins']
-    require(len(claude_entry) == 1 and claude_entry[0]['source'] == '.'
-            and all(claude_entry[0][key] == codex_plugin[key] for key in ('name', 'version'))
-            and claude_entry[0]['skills'] == [
-                './plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor',
-                './plugins/agent-memory-sidecar/skills/engineering-contract-review',
-                './skills/global-owner-scout'], 'release_claude_entry_mismatch')
-    bootstrap_text = (
-        root / "skills" / "agent-memory-workstation-bootstrap" / "scripts" / "managed_sources.py"
-    ).read_text(encoding="utf-8")
-    bootstrap_match = re.search(r'^BOOTSTRAP_VERSION\s*=\s*"([^"]+)"', bootstrap_text, re.MULTILINE)
-    managed_scout_match = re.search(r'^SCOUT_VERSION\s*=\s*"([^"]+)"', bootstrap_text, re.MULTILINE)
-    enrollment_text = (
-        root / "skills" / "agent-memory-workstation-bootstrap" / "scripts" / "enrollment.py"
-    ).read_text(encoding="utf-8")
-    enrollment_bootstrap_match = re.search(r'^BOOTSTRAP_VERSION\s*=\s*"([^"]+)"', enrollment_text, re.MULTILINE)
-    enrollment_scout_match = re.search(r'^SCOUT_VERSION\s*=\s*"([^"]+)"', enrollment_text, re.MULTILINE)
-    bootstrap_skill_text = (
-        root / "skills" / "agent-memory-workstation-bootstrap" / "SKILL.md"
-    ).read_text(encoding="utf-8")
-    bootstrap_skill_match = re.search(r"Skill version:\s*`([^`]+)`", bootstrap_skill_text)
-    scout_text = (root / "skills" / "global-owner-scout" / "SKILL.md").read_text(encoding="utf-8")
-    scout_match = re.search(r"Skill version:\s*`([^`]+)`", scout_text)
-    validator_text = (
-        root / "skills" / "global-owner-scout" / "scripts" / "validate_output.py"
-    ).read_text(encoding="utf-8")
-    validator_match = re.search(r'^SKILL_VERSION\s*=\s*"([^"]+)"', validator_text, re.MULTILINE)
+    claude_entry = json.loads((root / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))["plugins"]
     require(
-        all(match is not None for match in (
-            bootstrap_match, managed_scout_match, enrollment_bootstrap_match,
-            enrollment_scout_match, bootstrap_skill_match, scout_match, validator_match,
-        )),
-        "release_component_version_missing",
+        len(claude_entry) == 1
+        and claude_entry[0]["source"] == "."
+        and all(claude_entry[0][k] == codex_plugin[k] for k in ("name", "version"))
+        and claude_entry[0]["skills"] == ["./plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor"],
+        "release_claude_entry_mismatch",
     )
-    require(
-        len({bootstrap_match.group(1), enrollment_bootstrap_match.group(1), bootstrap_skill_match.group(1)}) == 1,
-        "release_bootstrap_version_mismatch",
-    )
-    require(
-        len({managed_scout_match.group(1), enrollment_scout_match.group(1), scout_match.group(1), validator_match.group(1)}) == 1,
-        "release_scout_version_mismatch",
-    )
-    facts = {
-        "core": core,
-        "plugin": str(plugin),
-        "bootstrap": bootstrap_match.group(1),
-        "scout": scout_match.group(1),
-    }
-    require(all(VERSION.fullmatch(value) is not None for value in facts.values()), "release_component_version_invalid")
+    facts = {"core": core, "plugin": plugin}
+    require(all(VERSION.fullmatch(v) is not None for v in facts.values()), "release_component_version_invalid")
     compatibility = (root / "COMPATIBILITY.md").read_text(encoding="utf-8")
-    review_contract = re.search(r"User review:\s*`global_owner_scout_review_pack_(v\d+)`", scout_text)
-    require(review_contract is not None, "release_review_contract_missing")
-    expected_row = f"| v{core} | {core} | {facts['plugin']} | {facts['bootstrap']} | {facts['scout']} | {review_contract.group(1)} | 3.11–3.13 |"
+    expected_row = f"| v{core} | {core} | {plugin} | retired | retired | retired | 3.11–3.13 |"
     require(compatibility.count(expected_row) == 1, "release_compatibility_mismatch")
     return facts
 
@@ -170,11 +122,20 @@ def _repository_identity(remote: str) -> str:
     return value.casefold()
 
 
+def validate_tracked_noise(*, root: Path) -> None:
+    for raw in git(["ls-files", "-z"], root=root).split("\0"):
+        if not raw:
+            continue
+        rel = Path(raw)
+        require(
+            not any(part in NOISE_PARTS for part in rel.parts)
+            and rel.suffix.casefold() not in NOISE_SUFFIXES,
+            "release_tracked_noise_forbidden",
+        )
+
+
 def validate_release_source(
-    *,
-    repository_url: str | None = None,
-    source_ref: str | None = None,
-    root: Path = ROOT,
+    *, repository_url: str | None = None, source_ref: str | None = None, root: Path = ROOT
 ) -> tuple[str, dict[str, str]]:
     commit = git(["rev-parse", "HEAD"], root=root).casefold()
     require(SHA40.fullmatch(commit) is not None, "release_source_commit_invalid")
@@ -199,26 +160,8 @@ def validate_release_source(
     return commit, versions
 
 
-def validate_tracked_noise(*, root: Path) -> None:
-    tracked = git(["ls-files", "-z"], root=root)
-    for raw in tracked.split("\0"):
-        if not raw:
-            continue
-        relative = Path(raw)
-        require(
-            not any(part in NOISE_PARTS for part in relative.parts)
-            and relative.suffix.casefold() not in NOISE_SUFFIXES,
-            "release_tracked_noise_forbidden",
-        )
-
-
-def resolve_release_authority(
-    *,
-    root: Path,
-    repository_url: str,
-    source_ref: str,
-    commit: str,
-) -> dict[str, Any]:
+def resolve_release_authority(*, root: Path, repository_url: str, source_ref: str, commit: str) -> dict[str, Any]:
+    del source_ref
     require(SHA40.fullmatch(commit) is not None, "release_source_commit_invalid")
     marker_path = root / "PUBLIC_AUTHORITY.json"
     require(marker_path.is_file(), "release_authority_marker_missing")
@@ -231,21 +174,14 @@ def resolve_release_authority(
         raise ReleaseError("release_authority_marker_invalid") from exc
     require(isinstance(marker, dict), "release_authority_marker_invalid")
     try:
-        marker_repository = _repository_identity(str(marker.get("repository", "")))
+        marker_repo = _repository_identity(str(marker.get("repository", "")))
     except ReleaseError as exc:
         raise ReleaseError("release_authority_marker_invalid") from exc
     require(
-        set(marker) == {
-            "contract_version",
-            "status",
-            "repository",
-            "engineering_source_commit",
-            "initial_public_release",
-            "activated_at",
-        }
+        set(marker) == {"contract_version", "status", "repository", "engineering_source_commit", "initial_public_release", "activated_at"}
         and marker.get("contract_version") == AUTHORITY_CONTRACT
         and marker.get("status") == "public_active"
-        and marker_repository == _repository_identity(repository_url)
+        and marker_repo == _repository_identity(repository_url)
         and SHA40.fullmatch(str(marker.get("engineering_source_commit", ""))) is not None,
         "release_authority_marker_invalid",
     )
@@ -255,10 +191,6 @@ def resolve_release_authority(
         and set(initial) == {"ref", "commit", "snapshot_sha256"}
         and SAFE_REF.fullmatch(str(initial.get("ref", ""))) is not None
         and str(initial.get("ref", "")).startswith("v")
-        and ".." not in str(initial.get("ref", ""))
-        and "//" not in str(initial.get("ref", ""))
-        and "@{" not in str(initial.get("ref", ""))
-        and not str(initial.get("ref", "")).endswith(("/", ".", ".lock"))
         and SHA40.fullmatch(str(initial.get("commit", ""))) is not None
         and SHA64.fullmatch(str(initial.get("snapshot_sha256", ""))) is not None,
         "release_authority_marker_invalid",
@@ -314,7 +246,7 @@ def _assert_physical(root: Path, path: Path, *, regular_file: bool) -> None:
     require(logical.resolve().is_relative_to(logical_root.resolve()), "release_path_escaped")
 
 
-def _archive_files(paths: Iterable[Path], root: Path) -> list[Path]:
+def _archive_files(paths: Iterable[Path], root: Path, *, tracked_files: set[str] | None = None) -> list[Path]:
     files: list[Path] = []
     for path in paths:
         _assert_physical(root, path, regular_file=path.is_file())
@@ -324,69 +256,37 @@ def _archive_files(paths: Iterable[Path], root: Path) -> list[Path]:
             def failed(exc: OSError) -> None:
                 raise ReleaseError("release_directory_unreadable") from exc
 
-            for current_raw, directory_names, file_names in os.walk(
-                path,
-                topdown=True,
-                onerror=failed,
-                followlinks=False,
-            ):
+            for current_raw, directory_names, file_names in os.walk(path, topdown=True, onerror=failed, followlinks=False):
                 current = Path(current_raw)
                 _assert_physical(root, current, regular_file=False)
-                retained_directories: list[str] = []
+                kept = []
                 for name in sorted(directory_names):
                     if name in NOISE_PARTS:
                         continue
                     _assert_physical(root, current / name, regular_file=False)
-                    retained_directories.append(name)
-                directory_names[:] = retained_directories
-                candidates.extend(
-                    current / name
-                    for name in sorted(file_names)
-                    if (current / name).suffix.casefold() not in NOISE_SUFFIXES
-                )
+                    kept.append(name)
+                directory_names[:] = kept
+                for name in sorted(file_names):
+                    item = current / name
+                    if item.suffix.casefold() in NOISE_SUFFIXES:
+                        continue
+                    if tracked_files is not None and item.relative_to(root).as_posix() not in tracked_files:
+                        continue
+                    candidates.append(item)
         else:
             candidates = [path]
         for candidate in candidates:
-            relative = candidate.relative_to(root)
+            rel = candidate.relative_to(root)
+            if tracked_files is not None and rel.as_posix() not in tracked_files:
+                continue
             _assert_physical(root, candidate, regular_file=True)
-            require(not any(part in NOISE_PARTS for part in relative.parts), "release_noise_forbidden")
-            require(relative.suffix.casefold() not in NOISE_SUFFIXES, "release_noise_forbidden")
+            require(not any(p in NOISE_PARTS for p in rel.parts) and rel.suffix.casefold() not in NOISE_SUFFIXES, "release_noise_forbidden")
             files.append(candidate)
     return sorted(set(files), key=lambda item: item.relative_to(root).as_posix())
 
 
-def deterministic_zip(*, output: Path, root: Path, files: Iterable[Path], generated: dict[str, bytes]) -> None:
-    entries = [(path.relative_to(root).as_posix(), path.read_bytes()) for path in _archive_files(files, root)]
-    # Native Pi consumes Git sources at skills/, while the portable lane retains
-    # its existing .agents/ layout. Project only these managed package paths.
-    for index, (name, data) in enumerate(entries):
-        if name == 'package.json':
-            package = json.loads(data)
-            projected = False
-            for field in ('skills', 'extensions'):
-                if field in package.get('pi', {}):
-                    original = package['pi'][field]
-                    package['pi'][field] = [('.agents/' + value[2:] if any(value == prefix or value.startswith(prefix + '/')
-                        for prefix in ('./skills/agent-memory-workstation-bootstrap', './skills/global-owner-scout'))
-                        else value) for value in original]
-                    projected |= package['pi'][field] != original
-            if projected:
-                entries[index] = (name, (json.dumps(package, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
-        elif name == '.claude-plugin/marketplace.json':
-            marketplace = json.loads(data)
-            entry = marketplace['plugins'][0]
-            entry['skills'] = ['./.agents/' + value[2:] if value == './skills/global-owner-scout'
-                               else value for value in entry['skills']]
-            entries[index] = (name, (json.dumps(marketplace, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
-            # Portable has no default skills/ directory. Metadata selects the same
-            # source files for native --plugin-dir; methods are never duplicated.
-            generated = {**generated, '.claude-plugin/plugin.json':
-                (json.dumps({k: v for k, v in entry.items() if k != 'source'}, ensure_ascii=False, indent=2) + '\n').encode('utf-8')}
-    # Retain the published portable layout for already-installed Anchor resolvers.
-    # Source checkouts use skills/ and are never an implicit runtime discovery root.
-    entries = [(".agents/" + name if name.startswith((
-        "skills/agent-memory-workstation-bootstrap/", "skills/global-owner-scout/",
-    )) else name, data) for name, data in entries]
+def deterministic_zip(*, output: Path, root: Path, files: Iterable[Path], generated: dict[str, bytes], tracked_files: set[str] | None = None) -> None:
+    entries = [(path.relative_to(root).as_posix(), path.read_bytes()) for path in _archive_files(files, root, tracked_files=tracked_files)]
     entries.extend((name, data) for name, data in generated.items())
     names = [name for name, _ in entries]
     require(len(names) == len(set(names)), "release_archive_duplicate")
@@ -404,122 +304,97 @@ def _python_in_venv(root: Path) -> Path:
 
 def smoke_install(wheel: Path) -> None:
     with tempfile.TemporaryDirectory() as temporary:
-        environment = Path(temporary) / "venv"
-        venv.EnvBuilder(with_pip=True, clear=True).create(environment)
-        python = _python_in_venv(environment)
-        run([str(python), "-m", "pip", "install", "--no-deps", str(wheel)], cwd=environment)
-        output = run([str(python), "-m", "agent_memory_sidecar", "--help"], cwd=environment)
-        require("agent-memory" in output and "rule" in output and "doctor" in output, "release_cli_smoke_failed")
+        env_dir = Path(temporary) / "venv"
+        venv.EnvBuilder(with_pip=True, clear=True).create(env_dir)
+        py = _python_in_venv(env_dir)
+        run([str(py), "-m", "pip", "install", "--no-deps", str(wheel)], cwd=env_dir)
+        out = run([str(py), "-m", "agent_memory_sidecar", "--help"], cwd=env_dir)
+        require("agent-memory" in out and "sync" in out and "rule" in out and "doctor" in out, "release_cli_smoke_failed")
         skills = Path(temporary) / "skills"
-        run([str(python), "-B", "-c",
-             "from pathlib import Path; import sys; from agent_memory_sidecar.skill import install_skill; "
-             "install_skill(root=Path(sys.argv[1]))", str(skills)], cwd=environment)
-        # -S excludes the wheel's site-packages: only the installed Skill may supply Core.
-        output = run([str(python), "-B", "-S", str(skills / "agent-memory" / "scripts" / "agent-memory.py"),
-                      "--help"], cwd=Path(temporary),
-                     env={key: value for key, value in os.environ.items()
-                          if key not in {"PYTHONPATH", "PYTHONHOME"}})
-        require("{rule,doctor}" in output, "release_installed_skill_cli_smoke_failed")
+        run([str(py), "-B", "-c", "from pathlib import Path; import sys; from agent_memory_sidecar.skill import install_skill; install_skill(root=Path(sys.argv[1]))", str(skills)], cwd=env_dir)
+        skill_out = run(
+            [str(py), "-B", "-S", str(skills / "agent-memory" / "scripts" / "agent-memory.py"), "--help"],
+            cwd=Path(temporary),
+            env={k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}},
+        )
+        require("{rule,doctor}" in skill_out, "release_installed_skill_cli_smoke_failed")
 
 
 def smoke_install_sdist(sdist: Path) -> None:
     with tempfile.TemporaryDirectory() as temporary:
-        environment = Path(temporary) / "venv"
-        venv.EnvBuilder(with_pip=True, clear=True).create(environment)
-        python = _python_in_venv(environment)
-        run([str(python), "-m", "pip", "install", "--no-deps", str(sdist)], cwd=environment)
-        output = run([str(python), "-m", "agent_memory_sidecar", "--help"], cwd=environment)
-        require("agent-memory" in output and "doctor" in output, "release_sdist_smoke_failed")
+        env_dir = Path(temporary) / "venv"
+        venv.EnvBuilder(with_pip=True, clear=True).create(env_dir)
+        py = _python_in_venv(env_dir)
+        run([str(py), "-m", "pip", "install", "--no-deps", str(sdist)], cwd=env_dir)
+        out = run([str(py), "-m", "agent_memory_sidecar", "--help"], cwd=env_dir)
+        require("agent-memory" in out and "doctor" in out, "release_sdist_smoke_failed")
 
 
 def inspect_core_archives(wheel: Path, sdist: Path, version: str) -> None:
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
-        require(any(name.endswith("agent_memory_sidecar/cli.py") for name in names), "release_wheel_core_missing")
-        require(not any("global-owner-scout" in name or "plugins/" in name for name in names), "release_wheel_boundary_invalid")
-        metadata_name = next((name for name in names if name.endswith(".dist-info/METADATA")), None)
-        require(metadata_name is not None, "release_wheel_metadata_missing")
-        metadata = archive.read(metadata_name).decode("utf-8", errors="replace")
-        require(f"Version: {version}" in metadata, "release_wheel_version_mismatch")
-        require("License-Expression:" in metadata and "License-File: LICENSE" in metadata, "release_wheel_license_missing")
-    import tarfile
-
+        require(any(n.endswith("agent_memory_sidecar/cli.py") for n in names), "release_wheel_core_missing")
+        require(not any("plugins/" in n or "global-owner-scout" in n for n in names), "release_wheel_boundary_invalid")
+        meta_name = next((n for n in names if n.endswith(".dist-info/METADATA")), None)
+        require(meta_name is not None, "release_wheel_metadata_missing")
+        meta = archive.read(meta_name).decode("utf-8", errors="replace")
+        require(f"Version: {version}" in meta and "License-Expression:" in meta and "License-File: LICENSE" in meta, "release_wheel_metadata_invalid")
     with tarfile.open(sdist, "r:gz") as archive:
         names = archive.getnames()
-        require(any(name.endswith("/LICENSE") for name in names), "release_sdist_license_missing")
-        require(any(name.endswith("/src/agent_memory_sidecar/cli.py") for name in names), "release_sdist_core_missing")
+        require(any(n.endswith("/LICENSE") for n in names) and any(n.endswith("/src/agent_memory_sidecar/cli.py") for n in names), "release_sdist_core_missing")
         forbidden = ("/tests/", "/plugins/", "/.agents/", "/docs/", "/scripts/", "/specs/")
-        require(not any(any(token in f"/{name}" for token in forbidden) for name in names), "release_sdist_boundary_invalid")
+        require(not any(any(tok in f"/{n}" for tok in forbidden) for n in names), "release_sdist_boundary_invalid")
 
 
 def build_core_archives(*, root: Path, output: Path, source_date_epoch: str) -> None:
     index = [line for line in git(["ls-files", "-s"], root=root).splitlines() if line]
     require(not any(line.startswith("120000 ") for line in index), "release_tracked_symlink_forbidden")
     tracked = [line.split("\t", 1)[1] for line in index]
-    require(tracked, "release_tracked_source_missing")
+    require(bool(tracked), "release_tracked_source_missing")
     with tempfile.TemporaryDirectory() as temporary:
         build_root = Path(temporary) / "source"
         for raw in tracked:
-            relative = Path(raw)
-            source = root / relative
-            if not source.is_file():
+            src = root / raw
+            if not src.is_file():
                 continue
-            _assert_physical(root, source, regular_file=True)
-            target = build_root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-        env = dict(os.environ)
-        env.update({"SOURCE_DATE_EPOCH": source_date_epoch, "PYTHONHASHSEED": "0"})
-        run(
-            [sys.executable, "-m", "build", "--sdist", "--wheel", "--outdir", str(output)],
-            cwd=build_root, env=env,
-        )
+            _assert_physical(root, src, regular_file=True)
+            dst = build_root / raw
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+        env = {**os.environ, "SOURCE_DATE_EPOCH": source_date_epoch, "PYTHONHASHSEED": "0"}
+        run([sys.executable, "-m", "build", "--sdist", "--wheel", "--outdir", str(output)], cwd=build_root, env=env)
         sdists = list(output.glob("*.tar.gz"))
         require(len(sdists) == 1, "release_sdist_count_invalid")
         normalize_sdist(sdists[0], source_date_epoch=int(source_date_epoch))
 
 
 def normalize_sdist(path: Path, *, source_date_epoch: int) -> None:
-    import tarfile
-
     entries: list[tuple[tarfile.TarInfo, bytes | None]] = []
     with tarfile.open(path, "r:gz") as source:
         for member in sorted(source.getmembers(), key=lambda item: item.name):
             require(member.isfile() or member.isdir(), "release_sdist_link_forbidden")
             data = source.extractfile(member).read() if member.isfile() else None
-            member.mtime = source_date_epoch
-            member.uid = 0
-            member.gid = 0
-            member.uname = ""
-            member.gname = ""
-            member.pax_headers = {}
+            member.mtime, member.uid, member.gid = source_date_epoch, 0, 0
+            member.uname, member.gname, member.pax_headers = "", "", {}
             member.mode = 0o644 if member.isfile() else 0o755
             entries.append((member, data))
-    temporary = path.with_name(path.name + ".normalize")
+    tmp = path.with_name(path.name + ".normalize")
     try:
-        with temporary.open("wb") as raw:
-            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=source_date_epoch) as compressed:
-                with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as archive:
-                    for member, data in entries:
-                        archive.addfile(member, io.BytesIO(data) if data is not None else None)
-        os.replace(temporary, path)
+        with tmp.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=source_date_epoch) as gz, tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            for member, data in entries:
+                tar.addfile(member, io.BytesIO(data) if data is not None else None)
+        os.replace(tmp, path)
     finally:
-        if temporary.exists():
-            temporary.unlink()
+        tmp.unlink(missing_ok=True)
 
 
-def tree_digest(root: Path) -> str:
-    payload: list[tuple[str, str]] = []
-    for path in _archive_files([root], root.parent):
-        payload.append((path.relative_to(root).as_posix(), digest(path)))
+def tree_digest(root: Path, *, repo_root: Path | None = None, tracked_files: set[str] | None = None) -> str:
+    base = repo_root or root.parent
+    payload = [(p.relative_to(root).as_posix(), digest(p)) for p in _archive_files([root], base, tracked_files=tracked_files)]
     return hashlib.sha256(canonical(payload)).hexdigest()
 
 
-def inspect_portable(
-    *,
-    portable: Path,
-    source_manifest: dict[str, Any],
-) -> None:
+def inspect_portable(*, portable: Path, source_manifest: dict[str, Any]) -> None:
     with tempfile.TemporaryDirectory() as temporary:
         extracted = Path(temporary) / "portable"
         extracted.mkdir()
@@ -527,34 +402,21 @@ def inspect_portable(
             names = archive.namelist()
             require(len(names) == len(set(names)), "release_portable_duplicate")
             for name in names:
-                relative = Path(name)
-                require(not relative.is_absolute() and ".." not in relative.parts, "release_portable_path_invalid")
+                rel = Path(name)
+                require(not rel.is_absolute() and ".." not in rel.parts, "release_portable_path_invalid")
             required = {
                 "package.json",
                 ".claude-plugin/marketplace.json",
+                ".agents/plugins/marketplace.json",
+                "plugins/agent-memory-sidecar/.codex-plugin/plugin.json",
                 "plugins/agent-memory-sidecar/.claude-plugin/plugin.json",
+                "plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/SKILL.md",
+                "plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py",
                 "source-manifest.json",
                 "plugins/agent-memory-sidecar/source-manifest.json",
-                ".agents/plugins/marketplace.json",
-                ".agents/skills/agent-memory-bootstrap-anchor/SKILL.md",
-                ".agents/skills/agent-memory-bootstrap-anchor/scripts/resolve_release.py",
-                "plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/SKILL.md",
-                "plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/resolve_release.py",
-                "plugins/agent-memory-sidecar/skills/engineering-contract-review/SKILL.md",
-                "plugins/agent-memory-sidecar/skills/engineering-contract-review/agents/openai.yaml",
-                "plugins/agent-memory-sidecar/skills/engineering-contract-review/references/design.md",
-                "plugins/agent-memory-sidecar/skills/engineering-contract-review/references/verify.md",
-                "plugins/agent-memory-sidecar/skills/engineering-contract-review/references/recover.md",
-                "plugins/agent-memory-sidecar/skills/engineering-contract-review/references/performance.md",
                 "specs/public-authority-cutover-v1.md",
-                ".agents/skills/agent-memory-workstation-bootstrap/scripts/managed_sources.py",
-                ".agents/skills/agent-memory-workstation-bootstrap/scripts/enrollment.py",
-                ".agents/skills/global-owner-scout/scripts/validate_output.py",
-                ".agents/skills/global-owner-scout/scripts/prepare_delivery.py",
-                ".agents/skills/global-owner-scout/scripts/project_map.py",
-                ".agents/skills/global-owner-scout/assets/project-map.html",
-                ".agents/skills/global-owner-scout/scripts/prepare_review.py",
-                ".agents/skills/global-owner-scout/scripts/scout.py",
+                "COMPATIBILITY.md",
+                "LICENSE",
             }
             require(required.issubset(names), "release_portable_content_missing")
             require(
@@ -562,59 +424,18 @@ def inspect_portable(
                 and json.loads(archive.read("plugins/agent-memory-sidecar/source-manifest.json")) == source_manifest,
                 "release_portable_manifest_mismatch",
             )
-            require(
-                archive.read(".agents/skills/agent-memory-bootstrap-anchor/SKILL.md")
-                == archive.read("plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/SKILL.md")
-                and archive.read(".agents/skills/agent-memory-bootstrap-anchor/scripts/resolve_release.py")
-                == archive.read("plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/resolve_release.py"),
-                "release_anchor_parity_mismatch",
-            )
             archive.extractall(extracted)
-        managed = extracted / ".agents/skills/agent-memory-workstation-bootstrap/scripts/managed_sources.py"
-        enrollment = extracted / ".agents/skills/agent-memory-workstation-bootstrap/scripts/enrollment.py"
-        run([sys.executable, "-B", str(managed), "validate-source-manifest", "--path", str(extracted / "source-manifest.json")], cwd=extracted)
-        run(
-            [sys.executable, "-B", str(managed), "validate-marketplace"],
-            cwd=extracted,
-            input_text=(extracted / ".agents/plugins/marketplace.json").read_text(encoding="utf-8"),
-        )
         marketplace = json.loads((extracted / ".agents/plugins/marketplace.json").read_text(encoding="utf-8"))
-        source = marketplace["plugins"][0]["source"]
+        src = marketplace["plugins"][0]["source"]
         require(
-            source["url"].rstrip("/").casefold() == source_manifest["sidecar"]["remote"].rstrip("/").casefold()
-            and source["ref"] == source_manifest["sidecar"]["ref"],
+            src["url"].rstrip("/").casefold() == source_manifest["sidecar"]["remote"].rstrip("/").casefold()
+            and src["ref"] == source_manifest["sidecar"]["ref"],
             "release_marketplace_source_mismatch",
         )
-        run([sys.executable, "-B", str(managed), "self-test"], cwd=extracted)
-        run([sys.executable, "-B", str(enrollment), "self-test"], cwd=extracted)
-        run([
-            sys.executable,
-            "-B",
-            str(extracted / ".agents/skills/agent-memory-bootstrap-anchor/scripts/resolve_release.py"),
-            "--help",
-        ], cwd=extracted)
-        scout_scripts = extracted / ".agents/skills/global-owner-scout/scripts"
-        for name in (
-            "validate_output.py",
-            "render_review.py",
-            "verify_visible_output.py",
-            "prepare_delivery.py",
-            "resolve_owner_parity.py",
-        ):
-            run([sys.executable, "-B", str(scout_scripts / name), "--self-test"], cwd=scout_scripts)
-        run([sys.executable, "-B", str(scout_scripts / "scout.py"), "--help"], cwd=scout_scripts)
+        run([sys.executable, "-B", str(extracted / "plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py"), "--help"], cwd=extracted)
 
 
-def _spdx_package(
-    *,
-    name: str,
-    spdx_id: str,
-    version: str,
-    checksum: str,
-    repository_url: str,
-    commit: str,
-    license_expression: str,
-) -> dict[str, Any]:
+def _spdx_package(*, name: str, spdx_id: str, version: str, checksum: str, repository_url: str, commit: str, license_expression: str) -> dict[str, Any]:
     return {
         "name": name,
         "SPDXID": spdx_id,
@@ -628,34 +449,12 @@ def _spdx_package(
     }
 
 
-def build(
-    *,
-    output: Path,
-    repository_url: str,
-    source_ref: str,
-    root: Path = ROOT,
-) -> dict[str, Any]:
+def build(*, output: Path, repository_url: str, source_ref: str, root: Path = ROOT) -> dict[str, Any]:
     require(not output.exists(), "release_output_exists")
     require(GITHUB_REPOSITORY.fullmatch(repository_url.rstrip("/")) is not None, "release_repository_url_invalid")
-    require(
-        SAFE_REF.fullmatch(source_ref) is not None
-        and ".." not in source_ref
-        and "//" not in source_ref
-        and "@{" not in source_ref
-        and not source_ref.endswith(("/", ".", ".lock")),
-        "release_source_ref_invalid",
-    )
-    commit, versions = validate_release_source(
-        repository_url=repository_url.rstrip("/"),
-        source_ref=source_ref,
-        root=root,
-    )
-    authority = resolve_release_authority(
-        root=root,
-        repository_url=repository_url.rstrip("/"),
-        source_ref=source_ref,
-        commit=commit,
-    )
+    require(SAFE_REF.fullmatch(source_ref) is not None and ".." not in source_ref and "//" not in source_ref and "@{" not in source_ref, "release_source_ref_invalid")
+    commit, versions = validate_release_source(repository_url=repository_url.rstrip("/"), source_ref=source_ref, root=root)
+    authority = resolve_release_authority(root=root, repository_url=repository_url.rstrip("/"), source_ref=source_ref, commit=commit)
     source_date_epoch = git(["show", "-s", "--format=%ct", commit], root=root)
     output.mkdir(parents=True)
     try:
@@ -663,8 +462,7 @@ def build(
         core_dir = output / "core"
         core_dir.mkdir()
         build_core_archives(root=root, output=core_dir, source_date_epoch=source_date_epoch)
-        wheels = sorted(core_dir.glob("*.whl"))
-        sdists = sorted(core_dir.glob("*.tar.gz"))
+        wheels, sdists = sorted(core_dir.glob("*.whl")), sorted(core_dir.glob("*.tar.gz"))
         require(len(wheels) == 1 and len(sdists) == 1, "release_core_artifact_count_invalid")
         wheel, sdist = wheels[0], sdists[0]
         inspect_core_archives(wheel, sdist, versions["core"])
@@ -674,24 +472,20 @@ def build(
             repeat_dir = Path(temporary) / "repeat"
             repeat_dir.mkdir()
             build_core_archives(root=root, output=repeat_dir, source_date_epoch=source_date_epoch)
-            repeated = sorted(repeat_dir.iterdir(), key=lambda item: item.name)
-            original = sorted(core_dir.iterdir(), key=lambda item: item.name)
+            repeated = sorted(repeat_dir.iterdir(), key=lambda i: i.name)
+            original = sorted(core_dir.iterdir(), key=lambda i: i.name)
             require(
-                [item.name for item in repeated] == [item.name for item in original]
-                and [digest(item) for item in repeated] == [digest(item) for item in original],
+                [i.name for i in repeated] == [i.name for i in original]
+                and [digest(i) for i in repeated] == [digest(i) for i in original],
                 "release_core_not_reproducible",
             )
-
         source_manifest = {
             "contract_version": SOURCE_CONTRACT,
             "distribution": "release",
-            "sidecar": {
-                "remote": repository_url.rstrip("/") + ".git",
-                "ref": source_ref,
-                "commit": commit,
-            },
+            "sidecar": {"remote": repository_url.rstrip("/") + ".git", "ref": source_ref, "commit": commit},
             "canonical_owner": None,
         }
+        tracked_files = set(git(["ls-files"], root=root).splitlines())
         portable = output / f"agent-memory-portable-{versions['core']}.zip"
         deterministic_zip(
             output=portable,
@@ -699,9 +493,6 @@ def build(
             files=[
                 root / "package.json",
                 root / ".claude-plugin" / "marketplace.json",
-                root / ".agents" / "skills" / "agent-memory-bootstrap-anchor",
-                root / "skills" / "agent-memory-workstation-bootstrap",
-                root / "skills" / "global-owner-scout",
                 root / ".agents" / "plugins" / "marketplace.json",
                 root / "plugins" / "agent-memory-sidecar",
                 root / "docs" / "specs",
@@ -718,32 +509,29 @@ def build(
                 f"core/{wheel.name}": wheel.read_bytes(),
                 f"core/{sdist.name}": sdist.read_bytes(),
             },
+            tracked_files=tracked_files,
         )
         inspect_portable(portable=portable, source_manifest=source_manifest)
 
         license_expression = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["license"]
-        repository = repository_url.rstrip("/")
+        repo = repository_url.rstrip("/")
         created = datetime.fromtimestamp(int(source_date_epoch), tz=timezone.utc).isoformat().replace("+00:00", "Z")
         sbom = {
             "spdxVersion": "SPDX-2.3",
             "dataLicense": "CC0-1.0",
             "SPDXID": "SPDXRef-DOCUMENT",
             "name": f"agent-memory-sidecar-{versions['core']}",
-            "documentNamespace": f"{repository}/releases/{source_ref}/{commit}/sbom",
+            "documentNamespace": f"{repo}/releases/{source_ref}/{commit}/sbom",
             "creationInfo": {"created": created, "creators": ["Tool: agent-memory-release-builder"]},
             "packages": [
-                _spdx_package(name="agent-memory-portable", spdx_id="SPDXRef-Package-Portable", version=versions["core"], checksum=digest(portable), repository_url=repository, commit=commit, license_expression=license_expression),
-                _spdx_package(name="agent-memory-sidecar", spdx_id="SPDXRef-Package-Core", version=versions["core"], checksum=digest(wheel), repository_url=repository, commit=commit, license_expression=license_expression),
-                _spdx_package(name="agent-memory-plugin", spdx_id="SPDXRef-Package-Plugin", version=versions["plugin"], checksum=tree_digest(root / "plugins/agent-memory-sidecar"), repository_url=repository, commit=commit, license_expression=license_expression),
-                _spdx_package(name="agent-memory-bootstrap", spdx_id="SPDXRef-Package-Bootstrap", version=versions["bootstrap"], checksum=tree_digest(root / "skills/agent-memory-workstation-bootstrap"), repository_url=repository, commit=commit, license_expression=license_expression),
-                _spdx_package(name="global-owner-scout", spdx_id="SPDXRef-Package-Scout", version=versions["scout"], checksum=tree_digest(root / "skills/global-owner-scout"), repository_url=repository, commit=commit, license_expression=license_expression),
+                _spdx_package(name="agent-memory-portable", spdx_id="SPDXRef-Package-Portable", version=versions["core"], checksum=digest(portable), repository_url=repo, commit=commit, license_expression=license_expression),
+                _spdx_package(name="agent-memory-sidecar", spdx_id="SPDXRef-Package-Core", version=versions["core"], checksum=digest(wheel), repository_url=repo, commit=commit, license_expression=license_expression),
+                _spdx_package(name="agent-memory-plugin", spdx_id="SPDXRef-Package-Plugin", version=versions["plugin"], checksum=tree_digest(root / "plugins/agent-memory-sidecar", repo_root=root, tracked_files=tracked_files), repository_url=repo, commit=commit, license_expression=license_expression),
             ],
             "relationships": [
                 {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-Package-Portable"},
-                *[
-                    {"spdxElementId": "SPDXRef-Package-Portable", "relationshipType": "CONTAINS", "relatedSpdxElement": child}
-                    for child in ("SPDXRef-Package-Core", "SPDXRef-Package-Plugin", "SPDXRef-Package-Bootstrap", "SPDXRef-Package-Scout")
-                ],
+                {"spdxElementId": "SPDXRef-Package-Portable", "relationshipType": "CONTAINS", "relatedSpdxElement": "SPDXRef-Package-Core"},
+                {"spdxElementId": "SPDXRef-Package-Portable", "relationshipType": "CONTAINS", "relatedSpdxElement": "SPDXRef-Package-Plugin"},
             ],
         }
         sbom_path = output / "agent-memory-sidecar.spdx.json"
@@ -753,14 +541,14 @@ def build(
 
         artifact_paths = [wheel, sdist, portable, sbom_path, source_manifest_path]
         artifacts = [
-            {"path": path.relative_to(output).as_posix(), "bytes": path.stat().st_size, "sha256": digest(path)}
-            for path in sorted(artifact_paths, key=lambda item: item.relative_to(output).as_posix())
+            {"path": p.relative_to(output).as_posix(), "bytes": p.stat().st_size, "sha256": digest(p)}
+            for p in sorted(artifact_paths, key=lambda i: i.relative_to(output).as_posix())
         ]
         manifest = {
             "contract_version": CONTRACT,
             "status": "public_artifact_verified",
             "source": {
-                "repository": repository_url.rstrip("/"),
+                "repository": repo,
                 "ref": source_ref,
                 "commit": commit,
                 "authority_epoch": authority["authority_epoch"],
@@ -778,7 +566,6 @@ def build(
                 "portable_archive_inspected": True,
                 "source_manifest_validated": True,
                 "engineering_authority_verified": True,
-                "skill_self_tests": True,
                 "document_links": True,
             },
         }
@@ -786,7 +573,7 @@ def build(
         manifest_path.write_bytes(canonical(manifest) + b"\n")
         checksum_paths = [*artifact_paths, manifest_path]
         (output / "SHA256SUMS").write_text(
-            "".join(f"{digest(path)}  {path.relative_to(output).as_posix()}\n" for path in checksum_paths),
+            "".join(f"{digest(p)}  {p.relative_to(output).as_posix()}\n" for p in checksum_paths),
             encoding="utf-8",
             newline="\n",
         )
@@ -803,11 +590,7 @@ def main() -> int:
     parser.add_argument("--source-ref", required=True)
     args = parser.parse_args()
     try:
-        manifest = build(
-            output=Path(args.output).expanduser().resolve(),
-            repository_url=args.repository_url,
-            source_ref=args.source_ref,
-        )
+        manifest = build(output=Path(args.output).expanduser().resolve(), repository_url=args.repository_url, source_ref=args.source_ref)
         print(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")))
         return 0
     except (ReleaseError, OSError, UnicodeError, json.JSONDecodeError, KeyError) as exc:

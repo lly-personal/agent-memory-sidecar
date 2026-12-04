@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-09-01
-- 关联：[L1](../specs/axioms.md)、[L2](../specs/topology.md)、[L3](../specs/interface.md)、[Workstation Reconcile v2](../../specs/workstation-reconcile-v2.md)、[ADR 0078](0078-workstation-reconcile-v2-observed-state.zh.md)
+- 关联：[L1](../specs/axioms.md)、[L2](../specs/topology.md)、[L3](../specs/interface.md)、`specs/workstation-reconcile-v2.md`（已随 [ADR 0085](0085-v2-ablation-and-core-convergence.zh.md) 退役，历史快照见 `v0.8.0`）、[ADR 0078](0078-workstation-reconcile-v2-observed-state.zh.md)
 
 ## 背景
 

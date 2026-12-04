@@ -17,23 +17,20 @@ from .instructions import (
     ConfirmedRule,
     FilePlan,
     InstructionRepository,
-    PlannedRuleMutation,
     RuleView,
     assert_physical_directory,
     atomic_write,
     normalize_supersedes,
     read_document,
 )
-from .proposal import RuleBundle, RuleProposal
-from .rule_journal import FileTransactionCoordinator, _durable_write
-from .runtime_ledger import ProposalToken, RuntimeLedger
+from .proposal import RuleProposal
+from .rule_journal import FileTransactionCoordinator
+from .runtime_ledger import RuntimeLedger
 
 
 __all__ = [
-    "BundleMutationResult",
     "FileTransactionCoordinator",
     "MutationResult",
-    "RuleBundleRevision",
     "RuleRevision",
     "RuleService",
     "list_instruction_rules",
@@ -49,22 +46,11 @@ def list_instruction_rules(
     pending_status: str | None = None,
 ) -> dict[str, Any]:
     if target not in {None, "global_agents", "project_agents"}:
-        raise CoreError(
-            "invalid_request",
-            "target must be global_agents or project_agents",
-            target=target,
-        )
+        raise CoreError("invalid_request", "target must be global_agents or project_agents", target=target)
     repo = repository or InstructionRepository()
-    snapshots = repo.list_targets(
-        identity=identity,
-        target=target,
-    )
+    snapshots = repo.list_targets(identity=identity, target=target)
     views = [
-        RuleView(
-            rule=rule,
-            path=snapshot.path,
-            shadowed=snapshot.shadowed,
-        )
+        RuleView(rule=rule, path=snapshot.path, shadowed=snapshot.shadowed)
         for snapshot in snapshots
         for rule in snapshot.rules
     ]
@@ -91,31 +77,14 @@ class MutationResult:
     publication_required: bool
 
     def to_dict(self) -> dict[str, Any]:
+        primary = self.plans[0]
         return {
             "action": self.action,
-            "user_status": (
-                "已停用" if self.action == "revoked" else "生效中"
-            ),
+            "user_status": "已停用" if self.action == "revoked" else "生效中",
             "rule": self.rule.to_dict(),
             "files": [plan.to_dict() for plan in self.plans],
-            "publication_required": self.publication_required,
-        }
-
-
-@dataclass(frozen=True)
-class BundleMutationResult:
-    items: tuple[PlannedRuleMutation, ...]
-    plans: tuple[FilePlan, ...]
-    revision_sha256: str
-    publication_required: bool
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "action": "bundle_deployed",
-            "user_status": "生效中",
-            "items": [item.to_dict() for item in self.items],
-            "files": [plan.to_dict() for plan in self.plans],
-            "revision_sha256": f"sha256:{self.revision_sha256}",
+            "diff": primary.unified_diff(),
+            "budget_bar": primary.budget_bar(),
             "publication_required": self.publication_required,
         }
 
@@ -138,11 +107,7 @@ class RuleRevision:
     ) -> "RuleRevision":
         proposal_sha256 = proposal.proposal_sha256
         target_before_sha256 = _sha256(target_before)
-        supersedes_json = json.dumps(
-            list(supersedes),
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+        supersedes_json = json.dumps(list(supersedes), ensure_ascii=False, separators=(",", ":"))
         supersedes_sha256 = _sha256(supersedes_json.encode("utf-8"))
         canonical = json.dumps(
             {
@@ -161,55 +126,6 @@ class RuleRevision:
             target_before_sha256=target_before_sha256,
             supersedes=supersedes,
             supersedes_sha256=supersedes_sha256,
-            revision_sha256=_sha256(canonical.encode("utf-8")),
-        )
-
-    @property
-    def token_binding(self) -> str:
-        return ":".join(
-            (
-                "r1",
-                self.proposal_sha256,
-                self.target_before_sha256,
-                self.supersedes_sha256,
-                self.revision_sha256,
-            )
-        )
-
-
-@dataclass(frozen=True)
-class RuleBundleRevision:
-    bundle_sha256: str
-    target_before_sha256: str
-    target_after_sha256: str
-    revision_sha256: str
-
-    @classmethod
-    def create(
-        cls,
-        *,
-        bundle: RuleBundle,
-        target_before: bytes,
-        target_after: bytes,
-    ) -> "RuleBundleRevision":
-        before_sha256 = _sha256(target_before)
-        after_sha256 = _sha256(target_after)
-        canonical = json.dumps(
-            {
-                "contract_version": "rule_revision_bundle_v2",
-                "bundle_sha256": bundle.bundle_sha256,
-                "instruction_target": bundle.instruction_target,
-                "target_after_sha256": after_sha256,
-                "target_before_sha256": before_sha256,
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        return cls(
-            bundle_sha256=bundle.bundle_sha256,
-            target_before_sha256=before_sha256,
-            target_after_sha256=after_sha256,
             revision_sha256=_sha256(canonical.encode("utf-8")),
         )
 
@@ -241,37 +157,8 @@ class RuleService:
             identity=self.identity,
             target=target,
             repository=self.repository,
-            pending_count=self.runtime.pending_count(
-                scope_key=self.identity.scope_key
-            ),
+            pending_count=0,
         )
-
-    def create_proposal(
-        self,
-        *,
-        source_event_ref: str,
-        proposal: RuleProposal,
-        supersedes: str | Sequence[str] | None = None,
-        replace: bool = False,
-    ) -> tuple[ProposalToken, RuleRevision]:
-        _normalized, plans, revision = self._prepare_deploy(
-            proposal=proposal,
-            supersedes=supersedes,
-        )
-        if all(plan.action == "noop" for plan in plans):
-            raise CoreError(
-                "rule_already_covered",
-                "the exact confirmed rule already exists in the selected target",
-                rule_id=plans[0].rule.rule_id,
-            )
-        token = self.runtime.create_proposal(
-            source_event_ref=source_event_ref,
-            identity=self.identity,
-            proposal=proposal,
-            proposal_sha256=revision.token_binding,
-            replace=replace,
-        )
-        return token, revision
 
     def deploy(
         self,
@@ -279,47 +166,23 @@ class RuleService:
         proposal: RuleProposal,
         approval_ref: str,
         supersedes: str | Sequence[str] | None = None,
-        pending: ProposalToken | None = None,
     ) -> MutationResult:
-        approval = self.authorization.validate(
-            approval_ref=approval_ref,
-            identity=self.identity,
-        )
+        approval = self.authorization.validate(approval_ref=approval_ref, identity=self.identity)
         self.coordinator.recover()
-        normalized, plans, revision = self._prepare_deploy(
+        normalized = normalize_supersedes(supersedes)
+        plans = self._deploy_plans(proposal=proposal, supersedes=normalized)
+        revision = RuleRevision.create(
             proposal=proposal,
-            supersedes=supersedes,
+            target_before=plans[0].before,
+            supersedes=normalized,
         )
-        if pending is not None:
-            if (
-                pending.source_session != approval.event.source_session
-                or pending.scope_key != approval.event.scope_key
-                or pending.scope != proposal.scope
-                or pending.instruction_target != proposal.instruction_target
-            ):
-                raise CoreError(
-                    "proposal_invalid",
-                    "pending proposal does not match the approving prompt",
-                )
-            _assert_pending_revision(
-                pending=pending,
-                proposal=proposal,
-                revision=revision,
-                supersedes=normalized,
-            )
         rule = plans[0].rule
         action = plans[0].action
 
         def commit(transaction_id: str) -> None:
-            if pending is not None:
-                self.runtime.delete_proposal(pending.token_id)
             self.authorization.consume(
                 approval=approval,
-                operation=(
-                    "proposal.confirm"
-                    if pending is not None
-                    else "rule.deploy"
-                ),
+                operation="rule.apply",
                 request_sha256=revision.revision_sha256,
                 result_rule_id=rule.rule_id,
                 transaction_id=transaction_id,
@@ -335,57 +198,12 @@ class RuleService:
             publication_required=proposal.scope == "global",
         )
 
-    def deploy_bundle(
-        self,
-        *,
-        bundle: RuleBundle,
-        approval_ref: str,
-    ) -> BundleMutationResult:
-        approval = self.authorization.validate(
-            approval_ref=approval_ref,
-            identity=self.identity,
-        )
-        self.authorization.validate_prompt_content(
-            approval=approval,
-            expected_prompt=bundle.confirmation_text,
-        )
+    apply = deploy
+
+    def revoke(self, *, rule_id: str, approval_ref: str) -> MutationResult:
+        approval = self.authorization.validate(approval_ref=approval_ref, identity=self.identity)
         self.coordinator.recover()
-        plans, items, revision = self._prepare_bundle_deploy(bundle=bundle)
-
-        def commit(transaction_id: str) -> None:
-            self.authorization.consume(
-                approval=approval,
-                operation="rule.deploy_bundle",
-                request_sha256=revision.revision_sha256,
-                result_rule_id=None,
-                transaction_id=transaction_id,
-            )
-            if bundle.scope == "global":
-                self._update_global_binding_after(plans)
-
-        self.coordinator.apply(plans=plans, database_commit=commit, source_event_id=approval.event.event_id)
-        return BundleMutationResult(
-            items=items,
-            plans=plans,
-            revision_sha256=revision.revision_sha256,
-            publication_required=bundle.scope == "global",
-        )
-
-    def revoke(
-        self,
-        *,
-        rule_id: str,
-        approval_ref: str,
-    ) -> MutationResult:
-        approval = self.authorization.validate(
-            approval_ref=approval_ref,
-            identity=self.identity,
-        )
-        self.coordinator.recover()
-        view = self.repository.find_rule(
-            rule_id=rule_id,
-            identity=self.identity,
-        )
+        view = self.repository.find_rule(rule_id=rule_id, identity=self.identity)
         plans = self._revoke_plans(rule=view.rule)
 
         def commit(transaction_id: str) -> None:
@@ -407,168 +225,34 @@ class RuleService:
             publication_required=view.rule.target == "global_agents",
         )
 
-    def confirm_proposal(
-        self,
-        *,
-        proposal: RuleProposal,
-        approval_ref: str,
-        supersedes: str | Sequence[str] | None = None,
-    ) -> MutationResult:
-        _approval, token = self.runtime.pending_for_approval(
-            approval_ref=approval_ref,
-            identity=self.identity,
-            proposal=None,
-        )
-        return self.deploy(
-            proposal=proposal,
-            approval_ref=approval_ref,
-            supersedes=supersedes,
-            pending=token,
-        )
-
-    def discard_proposal(self, *, approval_ref: str) -> dict[str, Any]:
-        approval = self.authorization.validate(approval_ref=approval_ref, identity=self.identity)
-        _event, token = self.runtime.pending_for_approval(
-            approval_ref=approval_ref,
-            identity=self.identity,
-            proposal=None,
-        )
-        with self.db.transaction():
-            self.runtime.delete_proposal(token.token_id)
-            self.authorization.consume(
-                approval=approval,
-                operation="proposal.discard",
-                request_sha256=token.proposal_sha256,
-                result_rule_id=None,
-                transaction_id=None,
-            )
-        return {"discarded": True}
-
     def _deploy_plans(
-        self,
-        *,
-        proposal: RuleProposal,
-        supersedes: tuple[str, ...],
+        self, *, proposal: RuleProposal, supersedes: tuple[str, ...]
     ) -> tuple[FilePlan, ...]:
         if proposal.scope == "project":
             return (
                 self.repository.plan_deploy(
-                    proposal=proposal,
-                    identity=self.identity,
-                    supersedes=supersedes,
+                    proposal=proposal, identity=self.identity, supersedes=supersedes
                 ),
             )
         source, target = self._global_paths_and_assert_parity()
         source_plan = self.repository.plan_deploy(
-            proposal=proposal,
-            identity=self.identity,
-            supersedes=supersedes,
-            path=source,
+            proposal=proposal, identity=self.identity, supersedes=supersedes, path=source
         )
         target_plan = self.repository.plan_deploy(
-            proposal=proposal,
-            identity=self.identity,
-            supersedes=supersedes,
-            path=target,
+            proposal=proposal, identity=self.identity, supersedes=supersedes, path=target
         )
         self._assert_same_global_plan(source_plan, target_plan)
         return source_plan, target_plan
 
-    def _deploy_bundle_plans(
-        self,
-        *,
-        bundle: RuleBundle,
-    ) -> tuple[tuple[FilePlan, ...], tuple[PlannedRuleMutation, ...]]:
-        if bundle.scope == "project":
-            plan, items = self.repository.plan_deploy_bundle(
-                items=bundle.items,
-                identity=self.identity,
-            )
-            return (plan,), items
-        source, target = self._global_paths_and_assert_parity()
-        source_plan, source_items = self.repository.plan_deploy_bundle(
-            items=bundle.items,
-            identity=self.identity,
-            path=source,
-        )
-        target_plan, target_items = self.repository.plan_deploy_bundle(
-            items=bundle.items,
-            identity=self.identity,
-            path=target,
-        )
-        self._assert_same_global_plan(source_plan, target_plan)
-        if source_items != target_items:
-            raise CoreError(
-                "global_instruction_plan_mismatch",
-                "global source and local target produced different bundle items",
-            )
-        return (source_plan, target_plan), source_items
-
-    def _prepare_deploy(
-        self,
-        *,
-        proposal: RuleProposal,
-        supersedes: str | Sequence[str] | None,
-    ) -> tuple[tuple[str, ...], tuple[FilePlan, ...], RuleRevision]:
-        normalized = normalize_supersedes(supersedes)
-        plans = self._deploy_plans(
-            proposal=proposal,
-            supersedes=normalized,
-        )
-        revision = RuleRevision.create(
-            proposal=proposal,
-            target_before=plans[0].before,
-            supersedes=normalized,
-        )
-        return normalized, plans, revision
-
-    def _prepare_bundle_deploy(
-        self,
-        *,
-        bundle: RuleBundle,
-    ) -> tuple[
-        tuple[FilePlan, ...],
-        tuple[PlannedRuleMutation, ...],
-        RuleBundleRevision,
-    ]:
-        plans, items = self._deploy_bundle_plans(bundle=bundle)
-        actual_before_sha256 = _sha256(plans[0].before)
-        if actual_before_sha256 != bundle.target_before_sha256:
-            raise CoreError(
-                "rule_revision_stale",
-                "instruction target changed after the Review Pack selection was rendered",
-                expected_target_before_sha256=bundle.target_before_sha256,
-                actual_target_before_sha256=actual_before_sha256,
-            )
-        revision = RuleBundleRevision.create(
-            bundle=bundle,
-            target_before=plans[0].before,
-            target_after=plans[0].after,
-        )
-        return plans, items, revision
-
-    def _revoke_plans(
-        self, *, rule: ConfirmedRule
-    ) -> tuple[FilePlan, ...]:
+    def _revoke_plans(self, *, rule: ConfirmedRule) -> tuple[FilePlan, ...]:
         if rule.target == "project_agents":
-            return (
-                self.repository.plan_revoke(
-                    rule_id=rule.rule_id,
-                    identity=self.identity,
-                ),
-            )
+            return (self.repository.plan_revoke(rule_id=rule.rule_id, identity=self.identity),)
         source, target = self._global_paths_and_assert_parity()
         source_plan = self.repository.plan_revoke(
-            rule_id=rule.rule_id,
-            identity=self.identity,
-            path=source,
-            target="global_agents",
+            rule_id=rule.rule_id, identity=self.identity, path=source, target="global_agents"
         )
         target_plan = self.repository.plan_revoke(
-            rule_id=rule.rule_id,
-            identity=self.identity,
-            path=target,
-            target="global_agents",
+            rule_id=rule.rule_id, identity=self.identity, path=target, target="global_agents"
         )
         self._assert_same_global_plan(source_plan, target_plan)
         return source_plan, target_plan
@@ -576,29 +260,14 @@ class RuleService:
     def _global_paths_and_assert_parity(self) -> tuple[Path, Path]:
         binding = self.installation.global_binding()
         if binding is None:
-            raise CoreError(
-                "global_binding_missing",
-                "global rules require a configured portable source",
-            )
+            raise CoreError("global_binding_missing", "global rules require a configured portable source")
         assert_physical_directory(binding.source_root)
         source = binding.source_file
-        target = self.repository.target_path(
-            target="global_agents",
-            identity=self.identity,
-        )
-        source_snapshot = read_document(
-            path=source,
-            target="global_agents",
-        )
-        target_snapshot = self.repository.read_target(
-            target="global_agents",
-            identity=self.identity,
-        )
+        target = self.repository.target_path(target="global_agents", identity=self.identity)
+        source_snapshot = read_document(path=source, target="global_agents")
+        target_snapshot = self.repository.read_target(target="global_agents", identity=self.identity)
         if target_snapshot.shadowed:
-            raise CoreError(
-                "instruction_target_shadowed",
-                "global target is shadowed by AGENTS.override.md",
-            )
+            raise CoreError("instruction_target_shadowed", "global target is shadowed by AGENTS.override.md")
         if (
             source_snapshot.data != target_snapshot.data
             or source_snapshot.file_sha256 != binding.source_file_sha256
@@ -612,28 +281,14 @@ class RuleService:
             )
         return source, target
 
-    def _assert_same_global_plan(
-        self, source: FilePlan, target: FilePlan
-    ) -> None:
-        if (
-            source.after != target.after
-            or source.after_rules != target.after_rules
-            or source.action != target.action
-        ):
-            raise CoreError(
-                "global_instruction_plan_mismatch",
-                "global source and local target produced different mutations",
-            )
+    def _assert_same_global_plan(self, source: FilePlan, target: FilePlan) -> None:
+        if source.after != target.after or source.after_rules != target.after_rules or source.action != target.action:
+            raise CoreError("global_instruction_plan_mismatch", "global source and local target produced different mutations")
 
-    def _update_global_binding_after(
-        self, plans: tuple[FilePlan, ...]
-    ) -> None:
+    def _update_global_binding_after(self, plans: tuple[FilePlan, ...]) -> None:
         binding = self.installation.global_binding()
         if binding is None or len(plans) != 2:
-            raise CoreError(
-                "global_binding_missing",
-                "global binding disappeared during mutation",
-            )
+            raise CoreError("global_binding_missing", "global binding disappeared during mutation")
         digest = _sha256(plans[0].after)
         self.installation.bind_global(
             source_root=binding.source_root,
@@ -645,45 +300,3 @@ class RuleService:
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _assert_pending_revision(
-    *,
-    pending: ProposalToken,
-    proposal: RuleProposal,
-    revision: RuleRevision,
-    supersedes: tuple[str, ...],
-) -> None:
-    stored = pending.proposal_sha256
-    if stored == proposal.proposal_sha256:
-        if supersedes:
-            raise CoreError(
-                "rule_revision_invalid",
-                "a legacy add-only proposal cannot acquire superseded rules",
-            )
-        return
-    parts = stored.split(":")
-    if len(parts) != 5 or parts[0] != "r1":
-        raise CoreError(
-            "proposal_invalid",
-            "pending proposal hash contract is not recognized",
-        )
-    _, proposal_sha256, before_sha256, supersedes_sha256, revision_sha256 = parts
-    if proposal_sha256 != revision.proposal_sha256:
-        raise CoreError(
-            "proposal_invalid",
-            "proposal content does not match the pending token",
-        )
-    if before_sha256 != revision.target_before_sha256:
-        raise CoreError(
-            "rule_revision_stale",
-            "instruction target changed after proposal creation",
-        )
-    if (
-        supersedes_sha256 != revision.supersedes_sha256
-        or revision_sha256 != revision.revision_sha256
-    ):
-        raise CoreError(
-            "rule_revision_invalid",
-            "superseded rules do not match the pending revision",
-        )

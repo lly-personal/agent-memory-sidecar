@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-08-14
-- 关联：[L1](../specs/axioms.md)、[L2](../specs/topology.md)、[L3](../specs/interface.md)、[Source Authority Cutover](../../specs/source-authority-cutover-v2.md)、[公开运维闭环 ADR](0074-public-operations-closure.zh.md)
+- 关联：[L1](../specs/axioms.md)、[L2](../specs/topology.md)、[L3](../specs/interface.md)、`specs/source-authority-cutover-v2.md`（已随 [ADR 0085](0085-v2-ablation-and-core-convergence.zh.md) 退役，历史快照见 `v0.8.0`）、[公开运维闭环 ADR](0074-public-operations-closure.zh.md)
 
 ## 背景
 

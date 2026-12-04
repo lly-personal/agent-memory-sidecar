@@ -1,4 +1,4 @@
-name: Core and Scout contracts
+name: Core and Sync contracts
 
 on:
   push:

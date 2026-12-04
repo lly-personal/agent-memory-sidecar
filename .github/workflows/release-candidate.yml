@@ -70,7 +70,7 @@ jobs:
       - name: Install native Skill discovery runtime for platform regression
         if: matrix.python-version == '3.13'
         run: npm install --global @openai/codex@0.166.0
-      - name: Verify full 3x3 Core and Scout contracts
+      - name: Verify full 3x3 Core and Sync contracts
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-

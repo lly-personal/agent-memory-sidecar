@@ -1,19 +1,17 @@
 {
   "name": "agent-memory",
   "owner": {"name": "IIyaqoo", "url": "https://github.com/IIyaqoo"},
-  "description": "Agent Memory bootstrap, engineering methods and explicit project Scout.",
+  "description": "Agent Memory thin cold-start anchor for L1 global instruction sync and Codex L3 setup.",
   "plugins": [
     {
       "name": "agent-memory-sidecar",
       "source": ".",
-      "version": "1.13.0",
-      "description": "Portable Agent Memory bootstrap, engineering methods and explicit project Scout.",
+      "version": "2.0.0",
+      "description": "Single-source thin cold-start anchor for Agent Memory v2.",
       "author": {"name": "IIyaqoo", "url": "https://github.com/IIyaqoo"},
       "repository": "https://github.com/lly-personal/agent-memory-sidecar",
       "skills": [
-        "./plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor",
-        "./plugins/agent-memory-sidecar/skills/engineering-contract-review",
-        "./skills/global-owner-scout"
+        "./plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor"
       ]
     }
   ]

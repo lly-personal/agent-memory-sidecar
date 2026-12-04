@@ -132,7 +132,7 @@ v0.5.4 从继续修复到交付收尾约 31.8 分钟，没有新增人工测试�
 
 - 出现自然使用的新证据时，先核对实际入口、版本、作用域及结果；只重开受影响的结论，从最先失败的消费步骤
   定位。必要回归补入现有安装入口测试和本 ADR，不创建第二套监测或治理机制，也不再次要求用户执行验收脚本。
-- 工作站更新沿用 [Bootstrap Anchor](../../.agents/skills/agent-memory-bootstrap-anchor/SKILL.md) 的发行解析、
+- 工作站更新沿用 [Bootstrap Anchor](../../plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/SKILL.md) 的发行解析、
   reconcile 和读回；需要消费端核验时遵循其刷新后新任务入口。各设备分别验证，不能从本机安装外推另一台设备。
 - Codex/Pi 的全局规范同步沿用 [完整文档同步契约](../../specs/global-instruction-sync-v1.md) 与
   [兼容性边界](../../COMPATIBILITY.md)。Pi 指令同步不等于 Codex Hook/Scout 支持或实际采用，不复制跨端运行事件

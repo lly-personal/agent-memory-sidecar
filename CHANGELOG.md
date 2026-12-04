@@ -1,7 +1,14 @@
 # Changelog
 
-All notable user-visible changes are recorded here. This project uses semantic versions for Core; Plugin, Bootstrap, and Scout keep
-their own component versions in `COMPATIBILITY.md`.
+All notable user-visible changes are recorded here. Starting in `v2.0.0`, this project ships two versioned components (`Core` and `Plugin`); retired `Bootstrap` and `Scout` remain on immutable `v0.8.0`.
+
+## 2.0.0 (2026-12-04)
+
+- **Major architecture ablation & single-source convergence ([ADR 0085](docs/decisions/0085-v2-ablation-and-core-convergence.zh.md))**: retire `skills/global-owner-scout/` (~8.7k LOC), `skills/agent-memory-workstation-bootstrap/` (~5.2k LOC), `plugins/agent-memory-sidecar/skills/engineering-contract-review/`, `scripts/deploy_multihost.py`, `src/agent_memory_sidecar/core_cutover.py`, and the duplicate `.agents/skills/agent-memory-bootstrap-anchor/` copy. Retain one single-source thin installer (`plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py`, `<=200` LOC stdlib) plus native Codex/Pi/Claude manifests (`v0.8.0` remains the immutable historical rollback and pre-Core-v1 two-hop upgrade anchor).
+- **Retire passive ambient discovery & slim Codex Hook to `<=48 B`**: remove `AMBIENT_V4` per-turn discovery prose, `proposal create/replace/confirm/discard` CLI ceremonies, and Scout `rule_revision_bundle_v2` / 32-hex `selection_token` bundles. Codex `UserPromptSubmit` / `compact` hooks now emit only the pure opaque anchor `approval_ref=user_prompt:<event_id>` (`<=48 B`), preserving single-use scope-bound authorization while eliminating per-turn prompt pollution.
+- **L1 sync elevation & L3 Unified Diff UX**: promote four-host global sync to top-level `agent-memory sync [--dry-run | --apply]` (retaining `instructions sync` alias and deduplicating Claude/Antigravity exit logic); converge L3 Codex-only commands to `agent-memory rule list | plan | apply | revoke` (keeping `rule preview` / `rule deploy` aliases) with Unified Diff output, `x / 8,192 B` budget bars, explicit `replaced_rules` clauses for edits/consolidations, and `--format human|json`.
+- **Zero-migration Store safety & Windows ACL preservation**: keep the Core v1 seven-table SQLite schema unchanged so existing `v0.5–v0.8` Windows/macOS workstations upgrade seamlessly, add read-only dirty-journal preflight (`transactions/` & `instruction-sync-recovery.json`) to `setup` and `doctor`, slim `$CODEX_HOME/skills/agent-memory/SKILL.md` (removing 13 scripted terminal boilerplate lines), and retain `os.mkdir()` Windows `CodexSandboxUsers` inherited ACLs and `-B -S` self-contained execution.
+- Components: Core 2.0.0, Plugin 2.0.0 (Bootstrap and Scout retired; ADR 0083 Codex-only L3 gate and Freeze Gate natural-use rows remain intact).
 
 ## 0.8.0 (2026-12-03)
 

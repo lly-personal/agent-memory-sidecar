@@ -1,7 +1,7 @@
 # Agent Memory Sidecar Contribution Guidance
 
-- The north star is cross-session key memory continuity: high-value event -> one explicit user confirmation -> approved scoped
-  revision -> later-task behavior change -> revoke.
+- The north star is cross-session key memory continuity: explicit user request -> reviewable diff and budget -> one explicit user
+  confirmation -> approved scoped revision -> later-task behavior change -> revoke (see ADR 0085).
 - Read `docs/specs/axioms.md`, then `docs/specs/topology.md`, then `docs/specs/interface.md`, and check [`COMPATIBILITY.md`](COMPATIBILITY.md) (Anti-Snowball Freeze Gate & 4-host L3 ADR Gate) before high-impact design or workflow changes.
 - Treat natural project continuation and ordinary Git requests as ordinary project work. Do not invoke Agent Memory governance,
   readiness, trace, or lifecycle machinery solely because the current directory is this repository.

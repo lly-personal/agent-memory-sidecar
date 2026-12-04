@@ -1,14 +1,11 @@
 {
   "name": "agent-memory-sidecar",
   "private": true,
-  "description": "Pi entry for Agent Memory bootstrap, engineering methods and bounded read-only Scout.",
+  "description": "Pi entry for the Agent Memory cold-start thin anchor and L1 global instruction sync.",
   "keywords": ["pi-package"],
   "pi": {
     "skills": [
-      "./plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor",
-      "./plugins/agent-memory-sidecar/skills/engineering-contract-review",
-      "./skills/global-owner-scout"
-    ],
-    "extensions": ["./skills/global-owner-scout/scripts/pi_context_extension.mjs"]
+      "./plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor"
+    ]
   }
 }

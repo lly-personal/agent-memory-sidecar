@@ -27,7 +27,7 @@ Root [`domain.md`](../../domain.md) owns shared vocabulary. Root `specs/` owns d
 ## Current operational route
 
 - [User guide](../user-guide.zh.md)
-- [Workstation reconcile SOP](../sops/workstation-reconcile.zh.md)
+- [v2.0 ablation & core convergence ADR](../decisions/0085-v2-ablation-and-core-convergence.zh.md)
 - [Repository README & maintainer release routes](../../README.md)
 - [Codex Desktop setup](../codex-desktop-setup.md) (early setup snapshot reference)
 

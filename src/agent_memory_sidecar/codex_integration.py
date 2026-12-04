@@ -66,6 +66,40 @@ def runtime_root() -> Path:
     return codex_home() / "agent-memory-sidecar" / "runtime"
 
 
+def pending_transactions(
+    *, target_store: Path | None = None, sync_state_dir: Path | None = None
+) -> list[str]:
+    """Read-only check for interrupted rule or global-sync recovery journals."""
+    pending: list[str] = []
+    store = logical_absolute(target_store or store_path())
+    tx_root = store.parent / "transactions"
+    tx_stat = assert_physical_directory_chain(
+        tx_root,
+        allow_missing_tail=True,
+        unsafe_code="store_unsafe",
+    )
+    if tx_stat is not None:
+        try:
+            for item in sorted(tx_root.iterdir()):
+                if item.is_dir() and not item.name.startswith(".cleanup-tx_"):
+                    pending.append(str(item))
+        except OSError:
+            pending.append(str(tx_root))
+    state = logical_absolute(sync_state_dir or Path.home() / ".agents" / "agent-memory")
+    sync_journal = state / "instruction-sync-recovery.json"
+    if (
+        assert_physical_regular_file(
+            sync_journal,
+            allow_missing=True,
+            allow_missing_parent=True,
+            unsafe_code="store_unsafe",
+        )
+        is not None
+    ):
+        pending.append(str(sync_journal))
+    return pending
+
+
 def setup(
     *,
     apply: bool,
@@ -88,17 +122,25 @@ def setup(
         )
         is not None
     )
+    dirty = pending_transactions(target_store=target_store)
+    if dirty:
+        raise CoreError(
+            "pending_transaction_present",
+            "interrupted rule or sync transaction detected; original files retained without mutation",
+            pending_transactions=dirty,
+            next_action="Inspect the listed journal paths and complete recovery or remove verified stale journals before rerunning setup --apply.",
+        )
     if existed:
         try:
-            with CoreDatabase(target_store) as db:
+            with CoreDatabase(target_store, read_only=True) as db:
                 existing_binding = InstallationRegistry(db).global_binding()
                 registry_snapshot = _registry_snapshot(db)
         except CoreError as exc:
             if exc.code in {"migration_required", "schema_mismatch"}:
                 raise CoreError(
                     "migration_required",
-                    "legacy Store requires an explicit Core cutover",
-                    next_action="maintenance core-cutover --dry-run",
+                    "legacy pre-Core-v1 Store detected; upgrade via immutable release v0.8.0 first before upgrading to v2.x",
+                    upgrade_bridge="v0.8.0",
                 ) from exc
             raise
     else:
@@ -302,7 +344,24 @@ def doctor(*, identity: ProjectIdentity) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
     target_store = store_path()
     try:
-        with CoreDatabase(target_store) as db:
+        dirty = pending_transactions(target_store=target_store)
+    except CoreError as exc:
+        return {
+            "status": "error",
+            "errors": [exc.to_dict()],
+            "store": str(target_store),
+        }
+    if dirty:
+        errors.append(
+            {
+                "code": "pending_transaction_present",
+                "message": "interrupted rule or sync transaction detected; review and preserve originals before retrying",
+                "pending_transactions": dirty,
+                "next_action": "Inspect the listed journal paths and complete recovery or remove verified stale journals before retrying.",
+            }
+        )
+    try:
+        with CoreDatabase(target_store, read_only=True) as db:
             registry = InstallationRegistry(db)
             runtime = registry.runtime()
             binding = registry.global_binding()
@@ -311,7 +370,7 @@ def doctor(*, identity: ProjectIdentity) -> dict[str, Any]:
     except CoreError as exc:
         return {
             "status": "error",
-            "errors": [exc.to_dict()],
+            "errors": [*errors, exc.to_dict()],
             "store": str(target_store),
         }
     if runtime is None:
@@ -415,9 +474,9 @@ def doctor(*, identity: ProjectIdentity) -> dict[str, Any]:
                 errors.append(
                     {
                         "code": "hook_interpreter_missing",
-                        "message": "recorded Hook Python interpreter is missing or unusable; rerun setup --apply or workstation-reconcile",
+                        "message": "recorded Hook Python interpreter is missing or unusable; rerun agent-memory setup --apply",
                         "interpreter": hook_interp,
-                        "remediation": "rerun setup --apply or workstation-reconcile",
+                        "remediation": "rerun agent-memory setup --apply",
                     }
                 )
         installed_skill = installed_skill_sha256(

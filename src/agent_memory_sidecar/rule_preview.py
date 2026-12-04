@@ -10,106 +10,145 @@ from typing import Any, Callable, Sequence
 from .errors import CoreError
 from .instructions import (
     MAX_MANAGED_BLOCK_BYTES,
+    DocumentSnapshot,
     FilePlan,
+    InstructionTarget,
+    _assert_writable,
     _nonempty,
+    format_budget_bar,
     normalize_supersedes,
     plan_deploy,
-    plan_deploy_bundle,
+    plan_replace,
     read_document,
+    validate_rule_id,
 )
-from .proposal import RuleBundle, RuleProposal
+from .proposal import RuleProposal
 
 
-PREVIEW_CONTRACT = "rule_bundle_preview_v2"
+PLAN_CONTRACT = "rule_plan_v2"
 
 
-def _projection(planner: Callable[[], FilePlan]) -> dict[str, Any]:
+def _projection(
+    planner: Callable[[], FilePlan], *, before_bytes: int
+) -> dict[str, Any]:
     try:
         plan = planner()
     except CoreError as exc:
+        projected = exc.details.get("projected_bytes")
         return {
             "status": "blocked",
-            "projected_bytes": exc.details.get("projected_bytes"),
+            "operation": "blocked",
+            "projected_bytes": projected,
             "target_after_sha256": None,
             "error_code": exc.code,
+            "error_message": exc.message,
             "capacity": exc.details.get("capacity"),
+            "budget_bar": (
+                format_budget_bar(before_bytes, int(projected))
+                if isinstance(projected, int)
+                else format_budget_bar(before_bytes, before_bytes)
+            ),
+            "diff": "",
         }
+    projected = int(plan.to_dict()["projected_managed_block_bytes"])
     return {
-        "status": "ready",
-        "projected_bytes": plan.to_dict()["projected_managed_block_bytes"],
+        "status": "noop" if plan.action == "noop" else "ready",
+        "operation": plan.action,
+        "projected_bytes": projected,
         "target_after_sha256": hashlib.sha256(plan.after).hexdigest(),
         "error_code": None,
+        "error_message": None,
         "capacity": plan.capacity_dict(),
+        "budget_bar": plan.budget_bar(),
+        "diff": plan.unified_diff(),
     }
 
 
-def preview_rule(*, proposal: RuleProposal, target_file: Path,
-                 supersedes: str | Sequence[str] | None = None) -> dict[str, Any]:
-    """Bind a scalar preflight to the exact proposal, replacement set and observed file."""
+def plan_rule(
+    *,
+    proposal: RuleProposal,
+    target_file: Path,
+    supersedes: str | Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Read-only rule plan with Unified Diff, 8 KiB budget bar, and replaced clauses."""
     snapshot = read_document(
         path=target_file,
         target=proposal.instruction_target,
         shadowed=_nonempty(target_file.with_name("AGENTS.override.md")),
     )
     selected = normalize_supersedes(supersedes)
+    replaced = [rule.to_dict() for rule in snapshot.rules if rule.rule_id in selected]
     return {
-        "contract_version": "rule_preview_v1",
+        "contract_version": PLAN_CONTRACT,
         "instruction_target": proposal.instruction_target,
+        "target_path": str(snapshot.path),
         "target_before_sha256": snapshot.file_sha256,
         "proposal_sha256": proposal.proposal_sha256,
         "supersedes": list(selected),
+        "replaced_rules": replaced,
         "before_bytes": snapshot.managed_block_bytes,
         "budget_bytes": MAX_MANAGED_BLOCK_BYTES,
-        **_projection(lambda: plan_deploy(snapshot=snapshot, proposal=proposal, supersedes=selected)),
+        **_projection(
+            lambda: plan_deploy(snapshot=snapshot, proposal=proposal, supersedes=selected),
+            before_bytes=snapshot.managed_block_bytes,
+        ),
     }
 
 
-def preview_bundle(*, bundle: RuleBundle, target_file: Path,
-                   selected_card_ids: Sequence[str] | None = None) -> dict[str, Any]:
-    """Use the deployment planner without opening a Store or writing any state."""
-    snapshot = read_document(
+def plan_revoke(
+    *,
+    rule_id: str,
+    target_file: Path,
+    target: InstructionTarget,
+) -> dict[str, Any]:
+    """Read-only revocation plan with Unified Diff and budget bar."""
+    safe = validate_rule_id(rule_id)
+    snapshot: DocumentSnapshot = read_document(
         path=target_file,
-        target=bundle.instruction_target,
+        target=target,
         shadowed=_nonempty(target_file.with_name("AGENTS.override.md")),
     )
-    if hashlib.sha256(snapshot.data).hexdigest() != bundle.target_before_sha256:
-        raise CoreError("rule_revision_stale", "preview target differs from the selected before bytes")
-    selected = {item.card_id for item in bundle.items} if selected_card_ids is None else set(selected_card_ids)
-    known = {item.card_id for item in bundle.items}
-    if not selected or not selected.issubset(known) or selected_card_ids is not None and len(selected) != len(selected_card_ids):
-        raise CoreError("invalid_rule_bundle", "preview selection must contain unique known card IDs")
-    combined_items = tuple(item for item in bundle.items if item.card_id in selected)
+    matches = [rule for rule in snapshot.rules if rule.rule_id == safe]
+
+    def _build() -> FilePlan:
+        if len(matches) != 1:
+            raise CoreError("deployed_rule_not_found", "confirmed rule does not exist in the selected target", rule_id=safe)
+        _assert_writable(snapshot)
+        updated = tuple(rule for rule in snapshot.rules if rule.rule_id != safe)
+        return plan_replace(snapshot=snapshot, rules=updated, rule=matches[0], action="revoked")
+
     return {
-        "contract_version": PREVIEW_CONTRACT,
-        "target_before_sha256": bundle.target_before_sha256,
-        "bundle_sha256": bundle.bundle_sha256,
+        "contract_version": PLAN_CONTRACT,
+        "instruction_target": target,
+        "target_path": str(snapshot.path),
+        "target_before_sha256": snapshot.file_sha256,
+        "rule_id": safe,
+        "replaced_rules": [rule.to_dict() for rule in matches],
         "before_bytes": snapshot.managed_block_bytes,
         "budget_bytes": MAX_MANAGED_BLOCK_BYTES,
-        "items": [
-            {"card_id": item.card_id, **_projection(lambda: plan_deploy_bundle(snapshot=snapshot, items=(item,))[0])}
-            for item in bundle.items
-        ],
-        "combined": {
-            "card_ids": [item.card_id for item in combined_items],
-            **_projection(lambda: plan_deploy_bundle(snapshot=snapshot, items=combined_items)[0]),
-        },
+        **_projection(_build, before_bytes=snapshot.managed_block_bytes),
     }
 
 
-def main(argv: Sequence[str] | None = None, *, single: bool = False) -> int:
+# Backward-compatible alias
+preview_rule = plan_rule
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if callable(getattr(stream, "reconfigure", None)):
             stream.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Preview exact rules without writing state.")
+    parser = argparse.ArgumentParser(description="Plan one rule revision without writing state.")
     parser.add_argument("--target-file", type=Path, required=True)
-    parser.add_argument("--supersedes" if single else "--select-card", action="append")
+    parser.add_argument("--supersedes", action="append")
     args = parser.parse_args(argv)
     try:
         payload = json.load(sys.stdin)
-        if single:
-            result = preview_rule(proposal=RuleProposal.from_payload(payload), target_file=args.target_file, supersedes=args.supersedes)
-        else:
-            result = preview_bundle(bundle=RuleBundle.from_payload(payload), target_file=args.target_file, selected_card_ids=args.select_card)
+        result = plan_rule(
+            proposal=RuleProposal.from_payload(payload),
+            target_file=args.target_file,
+            supersedes=args.supersedes,
+        )
     except (CoreError, OSError, UnicodeError, ValueError) as exc:
         error = exc.code if isinstance(exc, CoreError) else "preview_input_unavailable"
         print(json.dumps({"status": "error", "error_code": error}), file=sys.stderr)

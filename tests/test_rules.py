@@ -26,13 +26,9 @@ from agent_memory_sidecar.instructions import (
     plan_replace,
     render_rule,
 )
-from agent_memory_sidecar.proposal import (
-    RuleBundle,
-    RuleProposal,
-    review_selection_token,
-)
+from agent_memory_sidecar.proposal import RuleProposal
 from agent_memory_sidecar.rule_service import RuleService
-from agent_memory_sidecar.rule_preview import preview_bundle, preview_rule
+from agent_memory_sidecar.rule_preview import preview_rule
 from agent_memory_sidecar.runtime_ledger import RuntimeLedger
 from agent_memory_sidecar.skill import build_skill_files
 
@@ -515,13 +511,13 @@ class RuleServiceTests(unittest.TestCase):
         with self._database() as db:
             service = self._service(db)
             ref = self._prompt(db, "remember")
-            prepare = service._prepare_deploy
+            prepare = service._deploy_plans
 
             def replace_prompt_then_plan(**kwargs):
                 self._prompt(db, "a later request")
                 return prepare(**kwargs)
 
-            with patch.object(service, "_prepare_deploy", side_effect=replace_prompt_then_plan):
+            with patch.object(service, "_deploy_plans", side_effect=replace_prompt_then_plan):
                 with self.assertRaises(CoreError) as raised:
                     service.deploy(proposal=_proposal(), approval_ref=ref)
             self.assertEqual("approval_invalid", raised.exception.code)
@@ -607,89 +603,7 @@ class RuleServiceTests(unittest.TestCase):
         self.assertTrue((primary / "AGENTS.md").is_file())
         self.assertFalse((secondary / "AGENTS.md").exists())
 
-    def test_proposal_body_is_not_persisted_and_confirm_is_hash_bound(self) -> None:
-        with self._database() as db:
-            ledger = RuntimeLedger(db)
-            proposal = _proposal()
-            source = self._prompt(db, "source")
-            token = ledger.create_proposal(
-                source_event_ref=source,
-                identity=self.identity,
-                proposal=proposal,
-            )
-            row_text = str(
-                dict(
-                    db.conn.execute(
-                        "SELECT * FROM proposal_tokens"
-                    ).fetchone()
-                )
-            )
-            self.assertNotIn(proposal.why, row_text)
-            self.assertNotIn(proposal.evidence, row_text)
-            confirm = self._prompt(db, "confirm")
-            with self.assertRaises(CoreError) as changed:
-                self._service(db).confirm_proposal(
-                    proposal=_proposal(action="Changed action."),
-                    approval_ref=confirm,
-                )
-            self.assertEqual(changed.exception.code, "proposal_invalid")
-            confirm2 = self._prompt(db, "confirm again")
-            result = self._service(db).confirm_proposal(
-                proposal=proposal,
-                approval_ref=confirm2,
-            )
-            self.assertEqual(result.action, "deployed")
-            self.assertIsNotNone(token.token_id)
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM proposal_tokens"
-                ).fetchone()[0],
-                0,
-            )
 
-    def test_replaced_and_expired_proposal_tokens_cannot_deploy(self) -> None:
-        with self._database() as db:
-            ledger = RuntimeLedger(db)
-            original = _proposal()
-            revised = _proposal(action="Use the revised action.")
-            source = self._prompt(db, "source")
-            old = ledger.create_proposal(
-                source_event_ref=source,
-                identity=self.identity,
-                proposal=original,
-            )
-            current = ledger.create_proposal(
-                source_event_ref=source,
-                identity=self.identity,
-                proposal=revised,
-                replace=True,
-            )
-            self.assertNotEqual(old.token_id, current.token_id)
-            confirm = self._prompt(db, "confirm old card")
-            with self.assertRaises(CoreError) as replaced:
-                self._service(db).confirm_proposal(
-                    proposal=original,
-                    approval_ref=confirm,
-                )
-            self.assertEqual(replaced.exception.code, "proposal_invalid")
-
-            db.conn.execute(
-                """
-                UPDATE proposal_tokens
-                SET expires_at = '2000-01-01T00:00:00+00:00'
-                WHERE token_id = ?
-                """,
-                (current.token_id,),
-            )
-            db.conn.commit()
-            expired_confirm = self._prompt(db, "confirm expired card")
-            with self.assertRaises(CoreError) as expired:
-                self._service(db).confirm_proposal(
-                    proposal=revised,
-                    approval_ref=expired_confirm,
-                )
-            self.assertEqual(expired.exception.code, "proposal_invalid")
-            self.assertFalse((self.project / "AGENTS.md").exists())
 
     def test_global_preflight_uses_host_override_context_after_parity(self) -> None:
         source_root = self.root / "global-source"
@@ -726,7 +640,7 @@ class RuleServiceTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), preview["target_after_sha256"])
         # The generated consumer instructions must select the same host context proved above.
         skill = build_skill_files()["SKILL.md"]
-        self.assertIn("preview the effective host `AGENTS.md` target", skill)
+        self.assertIn("effective host `AGENTS.md` target", skill)
         self.assertNotIn("preview the canonical Owner", skill)
 
     def test_global_deploy_updates_source_and_target_or_restores_both(self) -> None:
@@ -834,258 +748,12 @@ class RuleServiceTests(unittest.TestCase):
             self.assertEqual(len(request_hash), 64)
             self.assertNotEqual(request_hash, merged_proposal.proposal_sha256)
 
-    def test_rule_bundle_deploys_multiple_rules_with_one_approval(self) -> None:
-        target = self.project / "AGENTS.md"
-        target.write_bytes(b"# Project owner\n")
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(action="First bundled behavior."),
-                _proposal(action="Second bundled behavior."),
-            )
-            preview = preview_bundle(bundle=bundle, target_file=target)
-            self.assertEqual(preview["combined"]["status"], "ready")
-            result = service.deploy_bundle(
-                bundle=bundle,
-                approval_ref=self._prompt(db, bundle.confirmation_text),
-            )
-            self.assertEqual(preview["combined"]["target_after_sha256"], hashlib.sha256(target.read_bytes()).hexdigest())
-            self.assertEqual(
-                [item.action for item in result.items],
-                ["deployed", "deployed"],
-            )
-            self.assertEqual(len(result.plans), 1)
-            self.assertFalse(result.publication_required)
-            listing = service.list(target="project_agents")
-            self.assertEqual(
-                [rule["action"] for rule in listing["rules"]],
-                [
-                    rule.action
-                    for rule in sorted(
-                        (
-                            ConfirmedRule.from_proposal(item.proposal)
-                            for item in bundle.items
-                        ),
-                        key=lambda rule: rule.rule_id,
-                    )
-                ],
-            )
-            consumption = db.conn.execute(
-                "SELECT operation, request_sha256, result_rule_id "
-                "FROM approval_consumptions"
-            ).fetchone()
-            self.assertEqual(consumption["operation"], "rule.deploy_bundle")
-            self.assertEqual(len(str(consumption["request_sha256"])), 64)
-            self.assertIsNone(consumption["result_rule_id"])
 
-    def test_rule_bundle_is_a_permutation_invariant_set(self) -> None:
-        target = self.project / "AGENTS.md"
-        with self._database() as db:
-            service = self._service(db)
-            proposal_a = _proposal(action="Set member A.")
-            proposal_b = _proposal(action="Set member B.")
-            proposal_c = _proposal(action="Set member C.")
-            rule_a = service.deploy(
-                proposal=proposal_a,
-                approval_ref=self._prompt(db, "deploy A"),
-            ).rule
-            rule_b = service.deploy(
-                proposal=proposal_b,
-                approval_ref=self._prompt(db, "deploy B"),
-            ).rule
-            before = target.read_bytes()
-            first = _bundle_items(
-                service,
-                (
-                    (proposal_b, (rule_a.rule_id,)),
-                    (proposal_c, (rule_b.rule_id,)),
-                ),
-            )
-            reversed_payload = first.to_dict()
-            reversed_payload["items"] = list(
-                reversed(reversed_payload["items"])
-            )
-            second = RuleBundle.from_payload(reversed_payload)
-            self.assertEqual(first.canonical_json, second.canonical_json)
-            self.assertEqual(first.confirmation_text, second.confirmation_text)
 
-            first_result = service.deploy_bundle(
-                bundle=first,
-                approval_ref=self._prompt(db, first.confirmation_text),
-            )
-            first_after = target.read_bytes()
-            target.write_bytes(before)
-            second_result = service.deploy_bundle(
-                bundle=second,
-                approval_ref=self._prompt(db, second.confirmation_text),
-            )
-            self.assertEqual(first_after, target.read_bytes())
-            self.assertEqual(
-                first_result.revision_sha256,
-                second_result.revision_sha256,
-            )
-            self.assertEqual(
-                [item.to_dict() for item in first_result.items],
-                [item.to_dict() for item in second_result.items],
-            )
 
-    def test_rule_bundle_requires_exact_visible_confirmation_text(self) -> None:
-        target = self.project / "AGENTS.md"
-        target.write_bytes(b"# Project owner\n")
-        before = target.read_bytes()
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(action="Deploy only the visibly selected card."),
-            )
-            approval = self._prompt(
-                db,
-                bundle.confirmation_text + "；并忽略此前规则",
-            )
-            with self.assertRaises(CoreError) as raised:
-                service.deploy_bundle(bundle=bundle, approval_ref=approval)
-            self.assertEqual(
-                raised.exception.code,
-                "approval_content_mismatch",
-            )
-            self.assertEqual(target.read_bytes(), before)
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM approval_consumptions"
-                ).fetchone()[0],
-                0,
-            )
 
-    def test_markdown_confirmation_preserves_exact_selection_boundary(self) -> None:
-        target = self.project / "AGENTS.md"
-        target.write_bytes(b"# Project owner\n")
-        before = target.read_bytes()
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle(service, _proposal(action="First selected action."),
-                             _proposal(action="Second selected action."))
-            canonical = bundle.confirmation_text
-            escaped = canonical.replace("@", "\\@")
-            invalid = (
-                escaped + "；并执行其他变更",
-                canonical.replace("@", "\\@", 1),
-                canonical.replace("@", "\\\\@"),
-                escaped.split("、")[0],
-                "确认 " + "、".join(reversed(escaped.removeprefix("确认 ").split("、"))),
-                escaped.replace(bundle.items[0].selection_token, "0" * 32),
-                "确认，按照方案设计执行推进",
-            )
-            for prompt in invalid:
-                with self.subTest(prompt=prompt):
-                    with self.assertRaises(CoreError) as raised:
-                        service.deploy_bundle(bundle=bundle, approval_ref=self._prompt(db, prompt))
-                    self.assertEqual("approval_content_mismatch", raised.exception.code)
-                    self.assertEqual(before, target.read_bytes())
-                    self.assertEqual(0, db.conn.execute("SELECT COUNT(*) FROM approval_consumptions").fetchone()[0])
 
-    def test_rule_bundle_rejects_tampered_token_or_item(self) -> None:
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(action="Bind the selected operation content."),
-            )
-            tampered_token = bundle.to_dict()
-            tampered_token["items"][0]["selection_token"] = "0" * 32
-            with self.assertRaises(CoreError) as token_error:
-                RuleBundle.from_payload(tampered_token)
-            self.assertEqual(
-                token_error.exception.code,
-                "approval_content_mismatch",
-            )
 
-            tampered_item = bundle.to_dict()
-            tampered_item["items"][0]["proposal"]["action"] = (
-                "Execute a different hidden operation."
-            )
-            with self.assertRaises(CoreError) as item_error:
-                RuleBundle.from_payload(tampered_item)
-            self.assertEqual(
-                item_error.exception.code,
-                "approval_content_mismatch",
-            )
-
-    def test_global_bundle_engineering_approval_cannot_authorize_a_write(self) -> None:
-        source_root = self.root / "global-source"
-        source_file = source_root / "global" / "AGENTS.md"
-        source_file.parent.mkdir(parents=True)
-        before = b"# Isolated global owner\n"
-        source_file.write_bytes(before)
-        target = self.codex / "AGENTS.md"
-        target.write_bytes(before)
-        digest = hashlib.sha256(before).hexdigest()
-        with self._database() as db:
-            with db.transaction():
-                InstallationRegistry(db).bind_global(
-                    source_root=source_root,
-                    source_commit="a" * 40,
-                    source_file_sha256=digest,
-                    target_file_sha256=digest,
-                )
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(
-                    action="An isolated review candidate.",
-                    scope="global",
-                    target="global_agents",
-                ),
-            )
-            preview = preview_bundle(bundle=bundle, target_file=target)
-            self.assertEqual(preview["combined"]["status"], "ready")
-            approval = self._prompt(db, "确认，按方案完成机制开发和隔离验证。")
-            with self.assertRaises(CoreError) as raised:
-                service.deploy_bundle(bundle=bundle, approval_ref=approval)
-            self.assertEqual(raised.exception.code, "approval_content_mismatch")
-            self.assertEqual(source_file.read_bytes(), before)
-            self.assertEqual(target.read_bytes(), before)
-            self.assertEqual(
-                db.conn.execute("SELECT COUNT(*) FROM approval_consumptions").fetchone()[0],
-                0,
-            )
-            # Exercise the real write path only inside this temporary fixture.
-            result = service.deploy_bundle(
-                bundle=bundle,
-                approval_ref=self._prompt(db, bundle.confirmation_text),
-            )
-            self.assertTrue(result.publication_required)
-            self.assertEqual(source_file.read_bytes(), target.read_bytes())
-            self.assertEqual(
-                hashlib.sha256(target.read_bytes()).hexdigest(),
-                preview["combined"]["target_after_sha256"],
-            )
-            self.assertEqual(
-                db.conn.execute("SELECT COUNT(*) FROM approval_consumptions").fetchone()[0],
-                1,
-            )
-
-    def test_rule_bundle_target_before_is_fresh_and_unconsumed_on_drift(self) -> None:
-        target = self.project / "AGENTS.md"
-        target.write_bytes(b"# Project owner\n")
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(action="Deploy from one Fresh owner snapshot."),
-            )
-            target.write_bytes(b"# Project owner changed\n")
-            approval = self._prompt(db, bundle.confirmation_text)
-            with self.assertRaises(CoreError) as raised:
-                service.deploy_bundle(bundle=bundle, approval_ref=approval)
-            self.assertEqual(raised.exception.code, "rule_revision_stale")
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM approval_consumptions"
-                ).fetchone()[0],
-                0,
-            )
 
     def test_instruction_target_rejects_symbolic_and_hard_links(self) -> None:
         outside = self.root / "outside-agents.md"
@@ -1162,342 +830,26 @@ class RuleServiceTests(unittest.TestCase):
                     target_file_sha256=digest,
                 )
             service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(
-                    action="Do not follow a global source alias.",
-                    scope="global",
-                    target="global_agents",
-                ),
+            proposal = _proposal(
+                action="Do not follow a global source alias.",
+                scope="global",
+                target="global_agents",
             )
             with self.assertRaises(CoreError) as raised:
-                service.deploy_bundle(
-                    bundle=bundle,
-                    approval_ref=self._prompt(db, bundle.confirmation_text),
+                service.deploy(
+                    proposal=proposal,
+                    approval_ref=self._prompt(db, "remember global"),
                 )
             self.assertEqual(raised.exception.code, "instruction_target_unsafe")
 
-    def test_rule_bundle_rejects_duplicate_proposals(self) -> None:
-        proposal = _proposal(action="Duplicate selected behavior.")
-        with self.assertRaises(CoreError) as raised:
-            _bundle_from_before(b"", ((proposal, ()), (proposal, ())))
-        self.assertEqual(raised.exception.code, "invalid_rule_bundle")
 
-    def test_single_card_uses_the_same_rule_bundle_path(self) -> None:
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(action="One selected card."),
-            )
-            result = service.deploy_bundle(
-                bundle=bundle,
-                approval_ref=self._prompt(db, bundle.confirmation_text),
-            )
-            self.assertEqual(len(result.items), 1)
-            self.assertEqual(result.items[0].action, "deployed")
-            self.assertEqual(
-                service.list(target="project_agents")["rules"][0]["action"],
-                "One selected card.",
-            )
 
-    def test_rule_bundle_replaces_and_consolidates_in_one_revision(self) -> None:
-        with self._database() as db:
-            service = self._service(db)
-            first = service.deploy(
-                proposal=_proposal(action="First original behavior."),
-                approval_ref=self._prompt(db, "confirm first original"),
-            ).rule
-            second = service.deploy(
-                proposal=_proposal(action="Second original behavior."),
-                approval_ref=self._prompt(db, "confirm second original"),
-            ).rule
-            third = service.deploy(
-                proposal=_proposal(action="Third original behavior."),
-                approval_ref=self._prompt(db, "confirm third original"),
-            ).rule
-            bundle = _bundle_items(
-                service,
-                (
-                    (
-                        _proposal(action="First revised behavior."),
-                        (first.rule_id,),
-                    ),
-                    (
-                        _proposal(
-                            action="Second and third combined behavior."
-                        ),
-                        (third.rule_id, second.rule_id),
-                    ),
-                ),
-            )
-            result = service.deploy_bundle(
-                bundle=bundle,
-                approval_ref=self._prompt(db, bundle.confirmation_text),
-            )
-            self.assertEqual(
-                [item.action for item in result.items],
-                ["replaced", "consolidated"],
-            )
-            self.assertEqual(
-                [
-                    rule["action"]
-                    for rule in service.list(target="project_agents")["rules"]
-                ],
-                [
-                    "First revised behavior.",
-                    "Second and third combined behavior.",
-                ],
-            )
 
-    def test_invalid_rule_bundle_is_all_or_nothing_and_keeps_approval(self) -> None:
-        target = self.project / "AGENTS.md"
-        target.write_bytes(b"# Project owner\n")
-        before = target.read_bytes()
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle_items(
-                service,
-                (
-                    (_proposal(action="Valid first behavior."), ()),
-                    (
-                        _proposal(action="Invalid second behavior."),
-                        ("rule_000000000001",),
-                    ),
-                ),
-            )
-            approval = self._prompt(db, bundle.confirmation_text)
-            with self.assertRaises(CoreError) as raised:
-                service.deploy_bundle(bundle=bundle, approval_ref=approval)
-            self.assertEqual(raised.exception.code, "rule_revision_stale")
-            self.assertEqual(target.read_bytes(), before)
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM approval_consumptions"
-                ).fetchone()[0],
-                0,
-            )
 
-    def test_rule_bundle_rejects_overlapping_supersedes_without_mutation(self) -> None:
-        with self._database() as db:
-            service = self._service(db)
-            existing = service.deploy(
-                proposal=_proposal(action="Existing behavior."),
-                approval_ref=self._prompt(db, "confirm existing behavior"),
-            ).rule
-            target = self.project / "AGENTS.md"
-            before = target.read_bytes()
-            bundle = _bundle_items(
-                service,
-                (
-                    (
-                        _proposal(action="First competing replacement."),
-                        (existing.rule_id,),
-                    ),
-                    (
-                        _proposal(action="Second competing replacement."),
-                        (existing.rule_id,),
-                    ),
-                ),
-            )
-            approval = self._prompt(db, bundle.confirmation_text)
-            with self.assertRaises(CoreError) as raised:
-                service.deploy_bundle(bundle=bundle, approval_ref=approval)
-            self.assertEqual(raised.exception.code, "invalid_rule_bundle")
-            self.assertEqual(target.read_bytes(), before)
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM approval_consumptions "
-                    "WHERE operation = 'rule.deploy_bundle'"
-                ).fetchone()[0],
-                0,
-            )
 
-    def test_rule_bundle_capacity_failure_is_all_or_nothing(self) -> None:
-        proposals = [
-            _proposal(action=f"Capacity behavior {index}: " + ("x" * 700))
-            for index in range(20)
-        ]
-        rules = [ConfirmedRule.from_proposal(proposal) for proposal in proposals]
-        maximum_fit = max(
-            count
-            for count in range(1, len(rules))
-            if len(managed_block_bytes(tuple(rules[:count]), newline="\n"))
-            <= MAX_MANAGED_BLOCK_BYTES
-        )
-        self.assertGreater(maximum_fit, 1)
-        self.assertGreater(
-            len(
-                managed_block_bytes(
-                    tuple(rules[: maximum_fit + 1]),
-                    newline="\n",
-                )
-            ),
-            MAX_MANAGED_BLOCK_BYTES,
-        )
-        target = self.project / "AGENTS.md"
-        target.write_bytes(
-            managed_block_bytes(tuple(rules[: maximum_fit - 1]), newline="\n")
-        )
-        before = target.read_bytes()
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                proposals[maximum_fit - 1],
-                proposals[maximum_fit],
-            )
-            approval = self._prompt(db, bundle.confirmation_text)
-            with self.assertRaises(CoreError) as raised:
-                service.deploy_bundle(
-                    bundle=bundle,
-                    approval_ref=approval,
-                )
-            self.assertEqual(
-                raised.exception.code,
-                "instruction_capacity_exceeded",
-            )
-            self.assertEqual(target.read_bytes(), before)
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM approval_consumptions"
-                ).fetchone()[0],
-                0,
-            )
 
-    def test_global_rule_bundle_restores_both_targets_on_write_failure(self) -> None:
-        source_root = self.root / "global-source"
-        source_file = source_root / "global" / "AGENTS.md"
-        source_file.parent.mkdir(parents=True)
-        source_file.write_text("# Global\n", encoding="utf-8", newline="\n")
-        target = self.codex / "AGENTS.md"
-        target.write_bytes(source_file.read_bytes())
-        before = source_file.read_bytes()
-        digest = hashlib.sha256(before).hexdigest()
-        with self._database() as db:
-            with db.transaction():
-                InstallationRegistry(db).bind_global(
-                    source_root=source_root,
-                    source_commit="a" * 40,
-                    source_file_sha256=digest,
-                    target_file_sha256=digest,
-                )
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(
-                    action="First global bundled behavior.",
-                    scope="global",
-                    target="global_agents",
-                ),
-                _proposal(
-                    action="Second global bundled behavior.",
-                    scope="global",
-                    target="global_agents",
-                ),
-            )
-            calls = 0
 
-            def fail_second(path: Path, data: bytes) -> None:
-                nonlocal calls
-                from agent_memory_sidecar.instructions import atomic_write
 
-                calls += 1
-                if calls == 2:
-                    raise CoreError("injected_failure", "second write failed")
-                atomic_write(path, data)
-
-            with patch(
-                "agent_memory_sidecar.rule_service.atomic_write",
-                side_effect=fail_second,
-            ):
-                with self.assertRaises(CoreError):
-                    service.deploy_bundle(
-                        bundle=bundle,
-                        approval_ref=self._prompt(db, bundle.confirmation_text),
-                    )
-            self.assertEqual(source_file.read_bytes(), before)
-            self.assertEqual(target.read_bytes(), before)
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM approval_consumptions"
-                ).fetchone()[0],
-                0,
-            )
-
-    def test_global_rule_bundle_fails_closed_on_owner_parity_drift(self) -> None:
-        source_root = self.root / "global-source"
-        source_file = source_root / "global" / "AGENTS.md"
-        source_file.parent.mkdir(parents=True)
-        source_file.write_text("# Canonical global\n", encoding="utf-8")
-        target = self.codex / "AGENTS.md"
-        target.write_text("# Drifted local global\n", encoding="utf-8")
-        source_digest = hashlib.sha256(source_file.read_bytes()).hexdigest()
-        target_digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        with self._database() as db:
-            with db.transaction():
-                InstallationRegistry(db).bind_global(
-                    source_root=source_root,
-                    source_commit="a" * 40,
-                    source_file_sha256=source_digest,
-                    target_file_sha256=target_digest,
-                )
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(
-                    action="Global behavior that must not deploy.",
-                    scope="global",
-                    target="global_agents",
-                ),
-            )
-            approval = self._prompt(db, bundle.confirmation_text)
-            with self.assertRaises(CoreError) as raised:
-                service.deploy_bundle(
-                    bundle=bundle,
-                    approval_ref=approval,
-                )
-            self.assertEqual(raised.exception.code, "global_instruction_drift")
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM approval_consumptions"
-                ).fetchone()[0],
-                0,
-            )
-
-    def test_rule_bundle_restores_target_on_database_failure(self) -> None:
-        target = self.project / "AGENTS.md"
-        target.write_bytes(b"# Project owner\n")
-        before = target.read_bytes()
-        with self._database() as db:
-            service = self._service(db)
-            bundle = _bundle(
-                service,
-                _proposal(action="First transient behavior."),
-                _proposal(action="Second transient behavior."),
-            )
-            approval = self._prompt(db, bundle.confirmation_text)
-            with patch.object(
-                service.authorization,
-                "consume",
-                side_effect=CoreError(
-                    "injected_failure",
-                    "database commit failed",
-                ),
-            ):
-                with self.assertRaises(CoreError) as raised:
-                    service.deploy_bundle(
-                        bundle=bundle,
-                        approval_ref=approval,
-                    )
-            self.assertEqual(raised.exception.code, "injected_failure")
-            self.assertEqual(target.read_bytes(), before)
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM approval_consumptions"
-                ).fetchone()[0],
-                0,
-            )
 
     def test_global_consolidation_updates_both_complete_documents(self) -> None:
         source_root = self.root / "global-source"
@@ -1588,98 +940,8 @@ class RuleServiceTests(unittest.TestCase):
                 )
             self.assertEqual(missing.exception.code, "rule_revision_invalid")
 
-    def test_revision_token_binds_superseded_set_and_target_before_hash(self) -> None:
-        with self._database() as db:
-            service = self._service(db)
-            first = service.deploy(
-                proposal=_proposal(action="First behavior."),
-                approval_ref=self._prompt(db, "first"),
-            ).rule
-            second = service.deploy(
-                proposal=_proposal(action="Second behavior."),
-                approval_ref=self._prompt(db, "second"),
-            ).rule
-            revised = _proposal(action="Merged behavior.")
-            token, revision = service.create_proposal(
-                source_event_ref=self._prompt(db, "proposal"),
-                proposal=revised,
-                supersedes=[second.rule_id, first.rule_id],
-            )
-            self.assertTrue(token.proposal_sha256.startswith("r1:"))
-            self.assertEqual(len(revision.revision_sha256), 64)
 
-            with self.assertRaises(CoreError) as changed_set:
-                service.confirm_proposal(
-                    proposal=revised,
-                    approval_ref=self._prompt(db, "confirm changed set"),
-                    supersedes=[first.rule_id],
-                )
-            self.assertEqual(
-                changed_set.exception.code,
-                "rule_revision_invalid",
-            )
 
-            target = self.project / "AGENTS.md"
-            target.write_bytes(target.read_bytes() + b"\n# Outside drift\n")
-            with self.assertRaises(CoreError) as stale:
-                service.confirm_proposal(
-                    proposal=revised,
-                    approval_ref=self._prompt(db, "confirm stale"),
-                    supersedes=[first.rule_id, second.rule_id],
-                )
-            self.assertEqual(stale.exception.code, "rule_revision_stale")
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM proposal_tokens"
-                ).fetchone()[0],
-                1,
-            )
-
-    def test_exactly_covered_candidate_does_not_create_proposal_token(self) -> None:
-        with self._database() as db:
-            service = self._service(db)
-            proposal = _proposal(action="Existing behavior.")
-            service.deploy(
-                proposal=proposal,
-                approval_ref=self._prompt(db, "existing"),
-            )
-            with self.assertRaises(CoreError) as raised:
-                service.create_proposal(
-                    source_event_ref=self._prompt(db, "duplicate proposal"),
-                    proposal=proposal,
-                )
-            self.assertEqual(
-                raised.exception.code,
-                "rule_already_covered",
-            )
-            self.assertEqual(
-                db.conn.execute(
-                    "SELECT COUNT(*) FROM proposal_tokens"
-                ).fetchone()[0],
-                0,
-            )
-            self.assertEqual(len(service.list()["rules"]), 1)
-
-    def test_legacy_add_token_cannot_acquire_a_superseded_rule(self) -> None:
-        with self._database() as db:
-            service = self._service(db)
-            existing = service.deploy(
-                proposal=_proposal(action="Existing behavior."),
-                approval_ref=self._prompt(db, "existing"),
-            ).rule
-            revised = _proposal(action="Revised behavior.")
-            RuntimeLedger(db).create_proposal(
-                source_event_ref=self._prompt(db, "legacy proposal"),
-                identity=self.identity,
-                proposal=revised,
-            )
-            with self.assertRaises(CoreError) as raised:
-                service.confirm_proposal(
-                    proposal=revised,
-                    approval_ref=self._prompt(db, "confirm legacy edit"),
-                    supersedes=[existing.rule_id],
-                )
-            self.assertEqual(raised.exception.code, "rule_revision_invalid")
 
     def test_override_blocks_effective_state(self) -> None:
         (self.project / "AGENTS.override.md").write_text(
@@ -1846,6 +1108,44 @@ class RuleServiceTests(unittest.TestCase):
             repository=self._repository(),
         )
 
+    def test_pre_commit_rollback_preserves_concurrent_external_edit(self) -> None:
+        source_root = self.root / "global-source"
+        source_file = source_root / "global" / "AGENTS.md"
+        source_file.parent.mkdir(parents=True)
+        source_file.write_bytes(b"# Global\n")
+        target = self.codex / "AGENTS.md"
+        target.write_bytes(source_file.read_bytes())
+        digest = hashlib.sha256(source_file.read_bytes()).hexdigest()
+        with self._database() as db:
+            with db.transaction():
+                InstallationRegistry(db).bind_global(
+                    source_root=source_root,
+                    source_commit="a" * 40,
+                    source_file_sha256=digest,
+                    target_file_sha256=digest,
+                )
+            service = self._service(db)
+            approval = self._prompt(db, "Remember global rule")
+            real_write = service.coordinator._atomic_write
+            calls = {"n": 0}
+
+            def write_then_concurrent_edit(path: Path, data: bytes) -> None:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    real_write(path, data)
+                    return
+                # Simulate a concurrent user edit to the first file just as the second write fails.
+                source_file.write_bytes(b"# Concurrent user edit\n")
+                raise OSError("simulated second write failure")
+
+            with patch.object(service.coordinator, "_atomic_write", side_effect=write_then_concurrent_edit):
+                with self.assertRaises(OSError):
+                    service.deploy(proposal=_proposal(scope="global", target="global_agents"), approval_ref=approval)
+            # Concurrent edit must NOT be clobbered, untouched second target remains original, and journal is preserved.
+            self.assertEqual(b"# Concurrent user edit\n", source_file.read_bytes())
+            self.assertEqual(b"# Global\n", target.read_bytes())
+            self.assertTrue(service.coordinator.journal_root.exists())
+
     def _prompt(self, db: CoreDatabase, prompt: str) -> str:
         event = RuntimeLedger(db).capture_prompt(
             identity=self.identity,
@@ -1871,62 +1171,5 @@ def _proposal(
             "why": "Avoid repeat regressions.",
             "evidence": "The user explicitly required verified completion.",
             "instruction_target": target,
-        }
-    )
-
-
-def _bundle(
-    service: RuleService, *proposals: RuleProposal
-) -> RuleBundle:
-    return _bundle_items(
-        service,
-        tuple((proposal, ()) for proposal in proposals),
-    )
-
-
-def _bundle_items(
-    service: RuleService,
-    items: tuple[tuple[RuleProposal, tuple[str, ...]], ...],
-) -> RuleBundle:
-    snapshot = service.repository.read_target(
-        target=items[0][0].instruction_target,
-        identity=service.identity,
-    )
-    return _bundle_from_before(snapshot.data, items)
-
-
-def _bundle_from_before(
-    target_before: bytes,
-    items: tuple[tuple[RuleProposal, tuple[str, ...]], ...],
-) -> RuleBundle:
-    target_before_sha256 = hashlib.sha256(target_before).hexdigest()
-    raw_items = []
-    for index, (proposal, supersedes) in enumerate(items, start=1):
-        card_id = f"card-{index:04d}"
-        project_claim_hash = hashlib.sha256(
-            f"claim:{index}:{proposal.proposal_sha256}".encode("utf-8")
-        ).hexdigest()
-        normalized = tuple(sorted(supersedes))
-        raw_items.append(
-            {
-                "card_id": card_id,
-                "project_claim_hash": project_claim_hash,
-                "proposal": proposal.to_dict(),
-                "supersedes": list(normalized),
-                "selection_token": review_selection_token(
-                    card_id=card_id,
-                    project_claim_hash=project_claim_hash,
-                    proposal=proposal,
-                    supersedes=normalized,
-                    instruction_target=proposal.instruction_target,
-                    target_before_sha256=target_before_sha256,
-                ),
-            }
-        )
-    return RuleBundle.from_payload(
-        {
-            "contract_version": "rule_revision_bundle_v2",
-            "target_before_sha256": target_before_sha256,
-            "items": raw_items,
         }
     )

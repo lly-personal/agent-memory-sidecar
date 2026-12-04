@@ -1,21 +1,21 @@
 {
   "name": "agent-memory-sidecar",
-  "version": "1.13.0",
-  "description": "Portable Agent Memory bootstrap and optional engineering contract review methods.",
+  "version": "2.0.0",
+  "description": "Single-source thin cold-start anchor for Agent Memory v2.",
   "author": {
     "name": "IIyaqoo",
     "url": "https://github.com/IIyaqoo"
   },
   "repository": "https://github.com/lly-personal/agent-memory-sidecar",
   "skills": "./skills/",
-  "keywords": ["agent-memory", "codex", "owner", "bootstrap", "engineering"],
+  "keywords": ["agent-memory", "codex", "sync", "rules"],
   "interface": {
     "displayName": "Agent Memory",
-    "shortDescription": "部署 Agent Memory，按需使用工程契约方法",
-    "longDescription": "从不可变发行物部署本机 Agent Memory，并提供按需使用的 Engineering Contract Review；Global Owner 绑定与规则更新遵循各自授权。",
+    "shortDescription": "从不可变正式版安装 Agent Memory 并同步四宿主全局规范",
+    "longDescription": "单源薄冷启动入口：校验不可变 GitHub Release 后安装 Agent Memory Core、配置 Codex L3 运行时，或执行 L1 四宿主全局指令同步。",
     "developerName": "IIyaqoo",
     "category": "Productivity",
-    "capabilities": ["Workstation bootstrap", "Interactive project review", "Engineering contract review"],
+    "capabilities": ["Immutable release install", "Four-host global instruction sync"],
     "defaultPrompt": [
       "同步并部署本机 Agent Memory"
     ],

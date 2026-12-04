@@ -21,7 +21,6 @@ ACTIVE_DOCUMENTS = (
     ROOT / "docs" / "user-guide.zh.md",
     ROOT / "docs" / "operator-reference.zh.md",
     ROOT / "docs" / "codex-desktop-setup.md",
-    ROOT / "docs" / "sops" / "workstation-reconcile.zh.md",
     ROOT / "docs" / "context" / "codex-customization-boundaries.md",
     ROOT / "docs" / "evidence" / "README.md",
     ROOT / "docs" / "decisions" / "0057-agent-memory-core-v1.zh.md",
@@ -50,14 +49,12 @@ ACTIVE_DOCUMENTS = (
     ROOT / "docs" / "decisions" / "0082-installed-memory-command-entry.zh.md",
     ROOT / "docs" / "decisions" / "0083-multihost-capability-ladder.zh.md",
     ROOT / "docs" / "decisions" / "0084-retire-scheduled-scout-and-ux-convergence.zh.md",
+    ROOT / "docs" / "decisions" / "0085-v2-ablation-and-core-convergence.zh.md",
     ROOT / "specs" / "README.md",
     ROOT / "specs" / "agent-memory-core-v1.md",
     ROOT / "specs" / "global-instruction-sync-v1.md",
     ROOT / "specs" / "public-distribution-v1.md",
     ROOT / "specs" / "public-authority-cutover-v1.md",
-    ROOT / "specs" / "source-authority-cutover-v2.md",
-    ROOT / "specs" / "workstation-reconcile-v2.md",
-    ROOT / "specs" / "global-owner-scout-delivery-v1.md",
     ROOT / "specs" / "release-promotion-v1.md",
 )
 LINK = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
@@ -76,9 +73,7 @@ def main() -> int:
                 continue
             target = (document.parent / value).resolve(strict=False)
             if not target.exists():
-                failures.append(
-                    f"{document.relative_to(ROOT)} -> {raw}"
-                )
+                failures.append(f"{document.relative_to(ROOT)} -> {raw}")
     if failures:
         print("Broken active-document links:")
         for failure in failures:

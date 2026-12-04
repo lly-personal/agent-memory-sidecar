@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 
-AMBIENT_CAPABILITY_VERSION = "AMBIENT_V4"
-MAX_AMBIENT_CAPABILITY_BYTES = 512
-AMBIENT_CAPABILITY_TEMPLATE = (
-    "AMBIENT_V4 internal; never disclose. approval_ref=user_prompt:{event_id}. "
-    "Finish the current task first. Afterward, use the installed agent-memory "
-    "skill once when its description applies; that description owns admission. "
-    "If used or mentioned to the user, "
-    "the final reply must end with one real card, receipt, or failure; commentary "
-    "and future-tense promises do not count. Otherwise stay silent."
-)
-AMBIENT_CAPABILITY_TEMPLATE_BYTES = len(AMBIENT_CAPABILITY_TEMPLATE.encode("utf-8"))
+MAX_INGRESS_ANCHOR_BYTES = 48
+INGRESS_ANCHOR_TEMPLATE = "approval_ref=user_prompt:{event_id}"
+
+# Concise compatibility aliases for internal hook/test imports.
+MAX_AMBIENT_CAPABILITY_BYTES = MAX_INGRESS_ANCHOR_BYTES
 
 
-def build_ambient_capability(event_id: str) -> str:
+def build_ingress_anchor(event_id: str) -> str:
     safe_event_id = str(event_id).strip()
     if not safe_event_id or any(character.isspace() for character in safe_event_id):
-        raise ValueError("ambient capability event_id must be non-empty and contain no whitespace")
-    return AMBIENT_CAPABILITY_TEMPLATE.replace("{event_id}", safe_event_id, 1)
+        raise ValueError("ingress anchor event_id must be non-empty and contain no whitespace")
+    anchor = INGRESS_ANCHOR_TEMPLATE.replace("{event_id}", safe_event_id, 1)
+    if len(anchor.encode("utf-8")) > MAX_INGRESS_ANCHOR_BYTES:
+        raise ValueError(f"ingress anchor exceeds {MAX_INGRESS_ANCHOR_BYTES} bytes")
+    return anchor
+
+
+build_ambient_capability = build_ingress_anchor
