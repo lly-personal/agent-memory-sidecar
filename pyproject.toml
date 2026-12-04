@@ -1,7 +1,7 @@
 [project]
 name = "agent-memory-sidecar"
-version = "2.0.0"
-description = "User-authorized Codex collaboration-rule publisher (L3) and four-host global instruction synchronizer (L1)."
+version = "3.0.0"
+description = "Four-host collaboration-rule publisher, workspace session retrospection router, and global instruction synchronizer."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

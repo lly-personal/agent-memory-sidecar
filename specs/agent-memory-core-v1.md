@@ -1,82 +1,43 @@
-# Agent Memory Core Contract (v1 Schema / v2.0 Runtime)
+# Agent Memory Core Contract (v3.0 Lock & Plan-Hash Runtime)
 
 Status: Accepted
 Owner: project_docs
 Decision owner: user
 Updated at: 2026-12-04
-Implements: ADR 0057, ADR 0058, ADR 0059, ADR 0081, ADR 0083, ADR 0085
+Implements: ADR 0059, ADR 0081, ADR 0085, ADR 0086
 
 ## Acceptance criteria
 
 ### AC-1 — Single behavior authority
 
-Only a rule parsed from the actual project or global `AGENTS.md` can be `生效中`. SQLite, Git, Hook, Skill, Memories, tests, and Agent statements cannot create behavior state.
+Only a rule parsed from the actual project `AGENTS.md` or enrolled host global instruction file can be `生效中`. Git checkouts, JSON sync metadata, Skills, Memories, tests, and Agent prose cannot create behavior state.
 
-### AC-2 — Exact Core v1 Store schema (zero-migration preserved in v2.0)
+### AC-2 — Zero-SQLite JSON sync & binding state
 
-The Store keeps the exact seven Core v1 tables (`CORE_SCHEMA_SHA256` unchanged so existing v0.5–v0.8 workstations upgrade with zero DB migration):
+Core v3.0 retires the seven-table SQLite `memory.sqlite`, `.pyz` zipapp, and per-turn Codex hooks (ADR 0086). Workstation sync and host bindings live solely in `~/.agents/agent-memory/instruction-sync.json` (`global_instruction_sync_v2`), separating `editable_source_root` (local canonical Git checkout) from `source_root` (verified `origin/main` snapshot) and recording per-host `bindings` (`source_file_sha256`, `target_file_sha256`, `updated_at`). Existing `v0.5–v2.0` per-host `memory.sqlite` `global_instruction_binding` rows are migrated read-only without losing custom host paths or Antigravity two-file digests; pre-Core-v1 (`< v0.3.0`) stores fail closed with `migration_required` (`v0.8.0` bridge).
 
-```text
-core_schema
-prompt_events
-runtime_sessions
-proposal_tokens
-approval_consumptions
-runtime_installation
-global_instruction_binding
-```
+### AC-3 — Payload and locked `plan_hash` compare-and-swap
 
-Legacy tables and generic `state` are forbidden. Prompt and proposal bodies are never persisted. In v2.0, `proposal_tokens` stays empty (passive proposal token commands are retired under ADR 0085).
+The canonical rule payload contains exactly `trigger`, `action`, `skip_boundary`, `scope`, `why`, `evidence`, and `instruction_target` (`project/project_agents` or `global/global_agents`).
 
-### AC-3 — Payload and single-use authorization
+`agent-memory rule plan` computes a deterministic `plan_hash` over `(instruction_target, target_path, target_before_sha256, target_after_sha256, operation, proposal_sha256 | rule_id, supersedes)`. `rule apply` and `rule revoke` acquire cross-process `lock_paths()` over all affected files, re-read targets under lock, and reject any changed preimage (`stale_plan` / `instruction_drift` / `global_instruction_drift`) before mutating a single byte. Two cooperating writers racing from the same baseline guarantee that at most one succeeds and zero approved edits are lost.
 
-The canonical payload contains exactly `trigger`, `action`, `skip_boundary`, `scope`, `why`, `evidence`, and `instruction_target`. Scope/target pairs are `project/project_agents` or `global/global_agents`.
+### AC-4 — Unified Diff planning, capacity backpressure, and multi-host atomic projection
 
-Every approval consumption binds `rule_revision_v1` (proposal SHA-256, target, complete pre-mutation document SHA-256, and sorted unique superseded rule IDs) or the revoked rule's content SHA-256. Consumption is keyed by the resolved `source_event_id` and atomically rechecks current session/event, scope, and 7-day retention window inside the write transaction. Expired events, consumed refs, mismatched scopes, stale targets, and invalid superseded sets fail before any file mutation.
+`rule plan` (alias `rule preview`) returns standard Unified Diff (`diff`), per-rule (`1,024 B` UTF-8 LF) and managed-block (`8,192 B` physical newline) capacity measurements (`capacity`), `budget_bar`, `replaced_rules`, and `plan_hash` without mutating files.
 
-### AC-4 — Instruction repository, Unified Diff planning, and capacity backpressure
+Persistent rules contain only derived `rule_id` and `When / Do / Skip`; every byte outside the managed block stays byte-identical. Invalid encoding, duplicate blocks, `AGENTS.override.md` shadowing, drift, capacity failure, Antigravity `> 24,000 B` split overflow (`antigravity_rule_size_exceeded`), symlinks, Windows reparse points, non-regular files, and multi-hardlink targets fail closed.
 
-Read-only `agent-memory rule plan` (and compatibility alias `rule preview`) plans single additions, replacements, multi-rule consolidations (`--supersedes <id>`), or revocations (`--revoke <id>`) using the exact deployment planner without opening the Store or mutating files. It returns:
+Project mutations atomically update `<project>/AGENTS.md`. Global mutations lock and atomically update `editable_source_root/global/AGENTS.md` together with all enrolled local host targets (`codex`, `pi`, `claude`, `antigravity` `01/02`) and `instruction-sync.json` under crash-recovery journaling so local edits/revokes take effect immediately across all enrolled local hosts while setting `publication_required=true` for Git commit/push.
 
-- standard Unified Diff (`diff`),
-- per-rule (`1,024 B` UTF-8 LF) and managed-block (`8,192 B` physical newline) capacity measurements (`capacity`),
-- a human-readable budget bar (`budget_bar`), and
-- exact `replaced_rules` (`id / trigger / action / skip_boundary`) so consolidation and edits never silently drop boundaries.
+### AC-5 — Workspace-bounded session digest (`agent-memory digest`)
 
-Persistent rules contain only derived `rule_id` and `When / Do / Skip`. Every byte outside the managed block stays byte-identical. Invalid encoding, duplicate blocks, override shadowing (`AGENTS.override.md`), drift, capacity failure, symlinks, Windows reparse points, non-regular files, and multi-hardlink targets fail closed. There is no TTL, LRU, automatic deletion, or background compaction.
+Read-only `agent-memory digest` scans local session logs strictly matching the target `--workspace` across Codex, Pi (active `parentId` leaf-to-root branch), Claude Code, and Antigravity transcripts without touching live T3 `statev2.sqlite`, redacting credential tokens before output.
 
-Project mutations atomically update the primary folder's `AGENTS.md`. Global mutations lock and atomically update both the bound canonical Git source (`global/AGENTS.md`) and local `~/.codex/AGENTS.md` under `transactions/` crash-recovery journaling so local revokes/writes take effect immediately offline; failure before DB commit restores both files. After DB commit, cleanup failure returns `instruction_cleanup_required` with `operation_committed=true` and `approval_consumed=true`.
+### AC-6 — Shared four-host `lly-memory` Skill & safe legacy decommission
 
-### AC-5 — CLI and self-contained daily Skill
+`setup --apply` installs `skills/lly-memory` into `~/.agents/skills/lly-memory` and `~/.claude/skills/lly-memory` using exclusive `os.mkdir()` staging (preserving Windows `CodexSandboxUsers` inherited ACLs), writes `source.json` receipts and self-contained `python -B -S` `scripts/agent-memory.py` (`{rule,digest,doctor}`), blocks on any `pending_transaction_present` or `unpublished_legacy_rule_detected`, and cleanly removes registered Sidecar `runtime-hook` entries from `~/.codex/hooks.json` (preserving unrelated hooks), legacy `agent-memory` skill copies, and migrated `memory.sqlite` files.
 
-Public CLI surface:
+### AC-7 — Evidence boundary
 
-```text
-sync [--dry-run | --apply] ...        (alias: instructions sync)
-rule list [--target ...]
-rule plan (--from-json ... [--supersedes ...] | --revoke <rule_id>)
-rule apply --from-json ... --approval-ref <ref> [--supersedes ...]
-rule revoke <rule_id> --approval-ref <ref>
-setup [--apply] [--global-rules-source <dir>] [--rebind-global-rules-source]
-doctor
-```
-
-JSON output uses `agent_memory_result_v1` (`0` on success/noop, `1` on error); `--format human` renders concise terminal text. The Codex-only Skill installs under `$CODEX_HOME/skills/agent-memory` using exclusive `os.mkdir()` staging (preserving Windows `CodexSandboxUsers` inherited ACLs) and exposes `{rule,doctor}` via self-contained `python -B -S` execution without `PYTHONPATH` or `site-packages`.
-
-### AC-6 — Slimmed Codex Runtime Hook
-
-`setup --apply` builds an LF-canonicalized content-addressed zipapp, self-tests it, and registers `UserPromptSubmit` and `SessionStart(source=compact)` in `~/.codex/hooks.json`.
-
-- `UserPromptSubmit` records a bounded prompt hash/envelope and emits only the pure `<=48 B` anchor `approval_ref=user_prompt:<event_id>` (zero ambient discovery prose).
-- `SessionStart(source=compact)` read-only retransmits the same anchor for the active scope-matching prompt.
-- `CoreDatabase(runtime=True)` enforces `journal_mode=PERSIST` and `synchronous=NORMAL`.
-- Store directory and DB file enforce private permissions (`0700`/`0600` on POSIX; current user + SYSTEM DACL on Windows).
-- `setup` and `doctor` run read-only preflight checks on `transactions/` and `instruction-sync-recovery.json`, failing closed with `pending_transaction_present` whenever an interrupted transaction exists.
-
-### AC-7 — Legacy Store two-hop upgrade boundary
-
-`core-cutover` is retired in v2.0 (ADR 0085). Encountering a pre-Core-v1 Store fails closed with `migration_required` and directs the user to upgrade through immutable release `v0.8.0` first before upgrading to `v2.x`.
-
-### AC-8 — Evidence boundary
-
-Automated tests prove contracts, deterministic storage, security containment, packaging, and configured runtime on isolated fixtures. Real new-task adoption and continuity remain separately observed (`COMPATIBILITY.md`).
+Automated tests prove contracts, lock contention, physical containment, packaging, and isolated CLI/sandbox execution. Real new-task adoption and continuity remain separately observed (`COMPATIBILITY.md`).

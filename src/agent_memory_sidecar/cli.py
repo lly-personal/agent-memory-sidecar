@@ -6,17 +6,12 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from .codex_integration import doctor, setup, store_path
-from .database import CoreDatabase
+from .codex_integration import doctor, effective_state_dir, setup
 from .errors import CoreError
-from .file_security import logical_absolute
 from .identity import resolve_identity
-from .instructions import InstructionRepository
 from .proposal import RuleProposal
-from .rule_preview import plan_revoke as preview_revoke_file
-from .rule_preview import plan_rule as preview_rule_file
-from .rule_service import RuleService, list_instruction_rules
-from .runtime_selftest import run as run_runtime_self_test
+from .rule_service import RuleService
+from .session_digest import collect_session_digest
 
 
 RESULT_CONTRACT = "agent_memory_result_v1"
@@ -24,10 +19,10 @@ RESULT_CONTRACT = "agent_memory_result_v1"
 
 class ResultParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
-        if message.startswith("argument {sync,rule,setup,doctor}: invalid choice:"):
-            message = "unknown command; expected sync, rule, setup, or doctor"
-        elif message.startswith("argument {rule,doctor}: invalid choice:"):
-            message = "unknown command; expected rule or doctor"
+        if message.startswith("argument {sync,rule,digest,setup,doctor}: invalid choice:"):
+            message = "unknown command; expected sync, rule, digest, setup, or doctor"
+        elif message.startswith("argument {rule,digest,doctor}: invalid choice:"):
+            message = "unknown command; expected rule, digest, or doctor"
         raise CoreError("invalid_request", message)
 
 
@@ -134,15 +129,15 @@ def _add_sync_arguments(parser: argparse.ArgumentParser) -> None:
 def build_parser(*, daily_only: bool = False) -> argparse.ArgumentParser:
     parser = ResultParser(
         prog="agent-memory",
-        description="Publish authorized collaboration rules and synchronize four-host global instructions.",
+        description="Publish authorized collaboration rules, retrospect workspace sessions, and synchronize four-host global instructions.",
     )
-    parser.add_argument("--store", help="Core Store path; defaults to the Codex user Store.")
+    parser.add_argument("--state-dir", type=Path, default=None, help="Synchronization and transaction state directory.")
     parser.add_argument("--cwd", help="Primary project directory used for scope resolution.")
     parser.add_argument("--format", choices=("json", "human"), default="json", help="Output format (default: json).")
     commands = parser.add_subparsers(
         dest="command",
         required=True,
-        metavar="{rule,doctor}" if daily_only else "{sync,rule,setup,doctor}",
+        metavar="{rule,digest,doctor}" if daily_only else "{sync,rule,digest,setup,doctor}",
     )
 
     if not daily_only:
@@ -150,7 +145,6 @@ def build_parser(*, daily_only: bool = False) -> argparse.ArgumentParser:
         _add_sync_arguments(sync_cmd)
         _bind(sync_cmd, "sync", cmd_instruction_sync)
 
-        # Compatibility alias for existing callers (e.g. lly-maintain)
         instructions = commands.add_parser("instructions", help=argparse.SUPPRESS)
         instruction_commands = instructions.add_subparsers(dest="instruction_command", required=True)
         legacy_sync = instruction_commands.add_parser("sync", help="Alias for top-level sync.")
@@ -162,11 +156,12 @@ def build_parser(*, daily_only: bool = False) -> argparse.ArgumentParser:
 
     rule_list = rule_commands.add_parser("list", help="List actual instruction rules and budget usage.")
     rule_list.add_argument("--target", choices=("global_agents", "project_agents"))
+    rule_list.add_argument("--state-dir", type=Path, default=argparse.SUPPRESS)
     rule_list.add_argument("--format", choices=("json", "human"), default=argparse.SUPPRESS)
     _bind(rule_list, "rule.list", cmd_rule_list)
 
     for cmd_name, op_name, help_text in (
-        ("plan", "rule.plan", "Read-only Unified Diff and 8 KiB budget preview for an add/edit/revoke."),
+        ("plan", "rule.plan", "Read-only Unified Diff, 8 KiB budget preview, and plan_hash."),
         ("preview", "rule.preview", argparse.SUPPRESS),
     ):
         rp = rule_commands.add_parser(cmd_name, help=help_text)
@@ -175,50 +170,59 @@ def build_parser(*, daily_only: bool = False) -> argparse.ArgumentParser:
         source_group.add_argument("--revoke", metavar="RULE_ID", help="Preview revoking an existing rule.")
         rp.add_argument("--target-file", type=Path, help="Optional explicit AGENTS.md path; auto-resolved if omitted.")
         rp.add_argument("--supersedes", action="append", help="Existing rule_id(s) replaced by this revision.")
+        rp.add_argument("--state-dir", type=Path, default=argparse.SUPPRESS)
         rp.add_argument("--format", choices=("json", "human"), default=argparse.SUPPRESS)
         _bind(rp, op_name, cmd_rule_plan)
 
     for cmd_name, op_name, help_text in (
-        ("apply", "rule.apply", "Apply one authorized rule revision."),
+        ("apply", "rule.apply", "Apply one authorized rule revision verified by plan_hash under lock."),
         ("deploy", "rule.deploy", argparse.SUPPRESS),
     ):
         ra = rule_commands.add_parser(cmd_name, help=help_text)
         ra.add_argument("--from-json", required=True)
-        ra.add_argument("--approval-ref", required=True)
+        ra.add_argument("--plan-hash", required=True, help="SHA-256 plan_hash returned by `rule plan`.")
         ra.add_argument("--supersedes", action="append")
+        ra.add_argument("--state-dir", type=Path, default=argparse.SUPPRESS)
         ra.add_argument("--format", choices=("json", "human"), default=argparse.SUPPRESS)
         _bind(ra, op_name, cmd_rule_apply)
 
-    rule_revoke = rule_commands.add_parser("revoke", help="Revoke one deployed rule.")
+    rule_revoke = rule_commands.add_parser("revoke", help="Revoke one deployed rule verified by plan_hash under lock.")
     rule_revoke.add_argument("rule_id")
-    rule_revoke.add_argument("--approval-ref", required=True)
+    rule_revoke.add_argument("--plan-hash", required=True, help="SHA-256 plan_hash returned by `rule plan --revoke`.")
+    rule_revoke.add_argument("--state-dir", type=Path, default=argparse.SUPPRESS)
     rule_revoke.add_argument("--format", choices=("json", "human"), default=argparse.SUPPRESS)
     _bind(rule_revoke, "rule.revoke", cmd_rule_revoke)
 
+    digest_cmd = commands.add_parser("digest", help="Read-only workspace-bounded cross-host session digest.")
+    digest_cmd.add_argument("--workspace", type=Path, default=None, help="Target project directory (defaults to --cwd or current directory).")
+    digest_cmd.add_argument("--host", choices=("all", "codex", "pi", "claude", "antigravity"), default="all")
+    digest_cmd.add_argument("--days", type=int, default=14)
+    digest_cmd.add_argument("--limit", type=int, default=10)
+    digest_cmd.add_argument("--codex-home", type=Path, default=None)
+    digest_cmd.add_argument("--pi-agent-dir", type=Path, default=None)
+    digest_cmd.add_argument("--claude-home", type=Path, default=None)
+    digest_cmd.add_argument("--format", choices=("json", "human"), default=argparse.SUPPRESS)
+    _bind(digest_cmd, "digest", cmd_digest)
+
     if not daily_only:
-        setup_parser = commands.add_parser("setup", help="Preview or install the immutable Codex runtime.")
+        setup_parser = commands.add_parser("setup", help="Install shared lly-memory skill and migrate legacy state.")
         setup_parser.add_argument("--apply", action="store_true")
         setup_parser.add_argument("--global-rules-source")
         setup_parser.add_argument(
             "--rebind-global-rules-source",
             action="store_true",
-            help="Explicitly migrate an existing drift-free global binding to the selected source.",
+            help="Explicitly migrate an existing global source binding to the selected source.",
         )
+        setup_parser.add_argument("--state-dir", type=Path, default=argparse.SUPPRESS)
         setup_parser.add_argument("--format", choices=("json", "human"), default=argparse.SUPPRESS)
         _bind(setup_parser, "setup", cmd_setup)
 
-    doctor_parser = commands.add_parser("doctor", help="Verify Core Store and Codex integration.")
+    doctor_parser = commands.add_parser("doctor", help="Verify lly-memory skill and four-host instruction parity.")
+    doctor_parser.add_argument("--state-dir", type=Path, default=argparse.SUPPRESS)
     doctor_parser.add_argument("--format", choices=("json", "human"), default=argparse.SUPPRESS)
     _bind(doctor_parser, "doctor", cmd_doctor)
 
-    if not daily_only:
-        maintenance = commands.add_parser("maintenance", help=argparse.SUPPRESS)
-        maintenance_commands = maintenance.add_subparsers(dest="maintenance_command", required=True)
-        self_test = maintenance_commands.add_parser("self-test", help=argparse.SUPPRESS)
-        self_test.add_argument("--store", dest="self_test_store", required=True)
-        _bind(self_test, "maintenance.self-test", cmd_self_test)
-
-    visible = {"rule", "doctor"} if daily_only else {"sync", "rule", "setup", "doctor"}
+    visible = {"rule", "digest", "doctor"} if daily_only else {"sync", "rule", "digest", "setup", "doctor"}
     commands._choices_actions[:] = [  # type: ignore[attr-defined]
         item for item in commands._choices_actions if getattr(item, "dest", None) in visible  # type: ignore[attr-defined]
     ]
@@ -238,61 +242,63 @@ class _OperationResult:
         self.target = target
 
 
+def _service_state_dir(args: argparse.Namespace) -> Path:
+    return effective_state_dir(getattr(args, "state_dir", None))
+
+
 def cmd_rule_list(args: argparse.Namespace) -> _OperationResult:
     identity = resolve_identity(args.cwd)
-    try:
-        with CoreDatabase(_store(args), read_only=True) as db:
-            data = RuleService(db=db, identity=identity).list(target=args.target)
-    except CoreError as exc:
-        if exc.code != "store_permission_denied":
-            raise
-        data = list_instruction_rules(
-            identity=identity,
-            target=args.target,
-            pending_count=None,
-            pending_status="store_access_restricted",
-        )
+    data = RuleService(identity=identity, state_dir=_service_state_dir(args)).list(target=args.target)
     return _OperationResult(data=data)
 
 
 def cmd_rule_plan(args: argparse.Namespace) -> _OperationResult:
     identity = resolve_identity(args.cwd)
-    repo = InstructionRepository()
+    service = RuleService(identity=identity, state_dir=_service_state_dir(args))
     if args.revoke:
         if args.supersedes:
             raise CoreError("invalid_request", "--supersedes cannot be combined with --revoke")
-        view = repo.find_rule(rule_id=args.revoke, identity=identity)
-        target_file = args.target_file or view.path
-        data = preview_revoke_file(rule_id=args.revoke, target_file=target_file, target=view.rule.target)
-        scope = "global" if view.rule.target == "global_agents" else "project"
-        return _OperationResult(data=data, scope=scope, target=view.rule.target)
+        scope, target_kind, data = service.plan_revocation(rule_id=args.revoke, target_file=args.target_file)
+        return _OperationResult(data=data, scope=scope, target=target_kind)
     proposal = _proposal(args.from_json)
-    target_file = args.target_file or repo.target_path(target=proposal.instruction_target, identity=identity)
-    data = preview_rule_file(proposal=proposal, target_file=target_file, supersedes=args.supersedes)
+    data = service.plan_deploy(proposal=proposal, supersedes=args.supersedes, target_file=args.target_file)
     return _OperationResult(data=data, scope=proposal.scope, target=proposal.instruction_target)
 
 
 def cmd_rule_apply(args: argparse.Namespace) -> _OperationResult:
     identity = resolve_identity(args.cwd)
     proposal = _proposal(args.from_json)
-    with CoreDatabase(_store(args)) as db:
-        result = RuleService(db=db, identity=identity).apply(
-            proposal=proposal,
-            approval_ref=args.approval_ref,
-            supersedes=args.supersedes,
-        )
+    result = RuleService(identity=identity, state_dir=_service_state_dir(args)).apply(
+        proposal=proposal,
+        plan_hash=args.plan_hash,
+        supersedes=args.supersedes,
+    )
     return _OperationResult(data=result.to_dict(), scope=proposal.scope, target=proposal.instruction_target)
 
 
 def cmd_rule_revoke(args: argparse.Namespace) -> _OperationResult:
     identity = resolve_identity(args.cwd)
-    with CoreDatabase(_store(args)) as db:
-        result = RuleService(db=db, identity=identity).revoke(
-            rule_id=args.rule_id,
-            approval_ref=args.approval_ref,
-        )
+    result = RuleService(identity=identity, state_dir=_service_state_dir(args)).revoke(
+        rule_id=args.rule_id,
+        plan_hash=args.plan_hash,
+    )
     scope = "global" if result.rule.target == "global_agents" else "project"
     return _OperationResult(data=result.to_dict(), scope=scope, target=result.rule.target)
+
+
+def cmd_digest(args: argparse.Namespace) -> _OperationResult:
+    identity = resolve_identity(args.cwd)
+    ws = args.workspace if args.workspace is not None else Path(identity.scope_key)
+    data = collect_session_digest(
+        workspace=ws,
+        host=args.host,
+        days=args.days,
+        limit=args.limit,
+        codex_home=args.codex_home,
+        pi_agent_dir=args.pi_agent_dir,
+        claude_home=args.claude_home,
+    )
+    return _OperationResult(data=data, scope="project", target="project_agents")
 
 
 def cmd_instruction_sync(args: argparse.Namespace) -> dict[str, Any]:
@@ -339,19 +345,16 @@ def cmd_setup(args: argparse.Namespace) -> _OperationResult:
             identity=identity,
             global_rules_source=args.global_rules_source,
             allow_global_source_rebind=args.rebind_global_rules_source,
+            state_dir=getattr(args, "state_dir", None),
         )
     )
 
 
 def cmd_doctor(args: argparse.Namespace) -> _OperationResult:
-    report = doctor(identity=resolve_identity(args.cwd))
+    report = doctor(identity=resolve_identity(args.cwd), state_dir=getattr(args, "state_dir", None))
     if report["status"] != "ok":
-        raise CoreError("doctor_failed", "Core Store or Codex integration is not ready", report=report)
+        raise CoreError("doctor_failed", "Agent Memory skill or instruction parity check failed", report=report)
     return _OperationResult(data=report)
-
-
-def cmd_self_test(args: argparse.Namespace) -> _OperationResult:
-    return _OperationResult(data=run_runtime_self_test(store_path=Path(args.self_test_store)))
 
 
 def _format_human(envelope: dict[str, Any]) -> str:
@@ -369,6 +372,8 @@ def _format_human(envelope: dict[str, Any]) -> str:
     if op in {"rule.plan", "rule.preview"}:
         lines.append(f"Plan: {data.get('operation')} ({data.get('status')}) -> {data.get('target_path')}")
         lines.append(f"Budget: {data.get('budget_bar', '')}")
+        if data.get("plan_hash"):
+            lines.append(f"Plan hash: {data['plan_hash']}")
         if data.get("error_code"):
             lines.append(f"Blocked: {data['error_code']} — {data.get('error_message', '')}")
         if data.get("replaced_rules"):
@@ -384,10 +389,25 @@ def _format_human(envelope: dict[str, Any]) -> str:
         lines.append(f"{data.get('action')}: {rule.get('id')} ({data.get('user_status')})")
         lines.append(f"Budget: {data.get('budget_bar', '')}")
         if data.get("publication_required"):
-            lines.append("Note: local target updated immediately; commit & push canonical Git source to propagate to other hosts.")
+            lines.append("Note: local canonical source & enrolled host targets updated; commit & push canonical Git source to propagate to other workstations.")
         if data.get("diff"):
             lines.append("")
             lines.append(str(data["diff"]).rstrip("\n"))
+        return "\n".join(lines)
+    if op == "digest":
+        lines.append(f"Workspace digest: {data.get('workspace')} ({data.get('returned_count')}/{data.get('matched_count')} sessions)")
+        for sess in data.get("sessions", []):
+            lines.append(f"  [{sess.get('host')}] {sess.get('updated_at')} ({sess.get('session_id')})")
+            for turn in sess.get("turns", [])[:4]:
+                lines.append(f"    {turn.get('role')}: {turn.get('excerpt')}")
+        return "\n".join(lines)
+    if op == "doctor":
+        lines.append(f"Doctor: {data.get('status')} (v{data.get('version')})")
+        for sk in data.get("skills", []):
+            lines.append(f"  - skill: {sk.get('path')}")
+        glob = data.get("global")
+        if isinstance(glob, dict):
+            lines.append(f"  - global parity: {glob.get('full_document_parity')} ({glob.get('editable_source')})")
         return "\n".join(lines)
     if op in {"sync", "instructions.sync"}:
         lines.append(f"Sync status: {data.get('status')} (commit={str(data.get('source_commit', ''))[:12]})")
@@ -401,11 +421,6 @@ def _format_human(envelope: dict[str, Any]) -> str:
 
 def _bind(parser: argparse.ArgumentParser, operation: str, func: Callable[[argparse.Namespace], Any]) -> None:
     parser.set_defaults(operation=operation, func=func)
-
-
-def _store(args: argparse.Namespace) -> Path:
-    value = getattr(args, "store", None)
-    return logical_absolute(value) if value else store_path()
 
 
 def _proposal(value: str) -> RuleProposal:

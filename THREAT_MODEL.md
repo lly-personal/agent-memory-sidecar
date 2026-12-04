@@ -2,25 +2,20 @@
 
 ## Trust boundary
 
-Core provides deterministic scope, target-identity, physical-containment, one-time authorization, atomic-write, and bounded-storage
-guards. The Agent remains responsible for semantic interpretation: deciding whether a user statement asks to remember a rule and
-constructing the candidate's trigger, action, skip boundary, rationale, evidence, instruction target, and scope.
+Core provides deterministic scope, target-identity, physical-containment, exclusive-lock compare-and-swap (`lock_paths` + `plan_hash`), atomic multi-target write, and bounded-capacity (`1,024 B` per rule, `8,192 B` managed block, `<= 24,000 B` Antigravity split) guards. The Agent remains responsible for semantic interpretation and presenting `rule plan`'s Unified Diff and budget bar for explicit foreground user confirmation before calling `rule apply` or `rule revoke`.
 
-Bundle confirmation binds the exact visible selection, card hashes, target before-state, and one approval consumption. A malicious
-prompt or repository instruction can still try to persuade the Agent to form the wrong candidate; Core cannot prove human intent
-from natural language alone.
+Under a single-user workstation where the Agent already executes under the same OS user UID (`full-access` / `approval=Never`), local SQLite databases and per-turn shell hooks cannot isolate a rogue or Autonomous same-UID process ([ADR 0086](docs/decisions/0086-v3-four-host-isomorphic-convergence.zh.md)). Core therefore relies on deterministic filesystem locks, exact preimage `plan_hash` verification, hard byte budgets, secret-redacted workspace-scoped session digests, and Git version-control rollback rather than per-turn SQLite event ledgers.
 
 ## Defended threats
 
-- reuse or replay of an approval reference;
-- mutation of a different target or a changed target-before state;
-- partial writes across a confirmed multi-card bundle;
-- symlink, junction, reparse-point, hardlink, or ancestor-alias traversal for sensitive files;
-- release source drift between repository, ref, and commit;
-- accidental inclusion of private engineering history or unselected files in the public source tree.
+- concurrent cooperating writers overwriting an approved revision (`lock_paths()` + under-lock `before_sha256` / `plan_hash` verification);
+- mutation of a drifted target, shadowed target (`AGENTS.override.md`), or out-of-parity enrolled host file;
+- silent truncation of Antigravity global rules above `24,000` bytes;
+- partial writes across canonical `global/AGENTS.md` and enrolled local host projections (protected by crash-recovery journals);
+- symlink, junction, reparse-point, hardlink, or ancestor-alias traversal for instruction targets, skills, and sync state;
+- cross-workspace session leakage or credential echoing in `agent-memory digest`;
+- release source drift between repository, ref, and commit, or accidental inclusion of private files in public artifacts.
 
 ## Out of scope
 
-An administrator or process that can replace the interpreter, Git executable, operating-system trust store, Codex runtime, or files
-after verification is outside the in-process boundary. Public release, adoption, and product effectiveness require separate evidence
-and are not implied by source tests or local artifact construction.
+A same-UID process that ignores `lly-memory` workflow rules or writes directly to files without calling `agent-memory`, or an administrator/process that replaces the interpreter, Git executable, or OS trust store, is outside the in-process technical boundary and is governed by host permissions and Git history rollback. Public release, adoption, and product effectiveness require separate evidence.

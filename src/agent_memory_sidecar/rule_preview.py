@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from .errors import CoreError
+from .file_security import logical_absolute
 from .instructions import (
     MAX_MANAGED_BLOCK_BYTES,
     DocumentSnapshot,
@@ -26,18 +27,57 @@ from .proposal import RuleProposal
 
 
 PLAN_CONTRACT = "rule_plan_v2"
+PLAN_HASH_CONTRACT = "rule_plan_hash_v1"
+
+
+def compute_rule_plan_hash(
+    *,
+    instruction_target: InstructionTarget,
+    target_path: Path | str,
+    target_before_sha256: str,
+    target_after_sha256: str,
+    operation: str,
+    proposal_sha256: str | None = None,
+    rule_id: str | None = None,
+    supersedes: Sequence[str] = (),
+) -> str:
+    payload = {
+        "contract_version": PLAN_HASH_CONTRACT,
+        "instruction_target": instruction_target,
+        "operation": operation,
+        "proposal_sha256": proposal_sha256,
+        "rule_id": rule_id,
+        "supersedes": list(supersedes),
+        "target_after_sha256": target_after_sha256,
+        "target_before_sha256": target_before_sha256,
+        "target_path": str(logical_absolute(target_path)),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _projection(
-    planner: Callable[[], FilePlan], *, before_bytes: int
+    planner: Callable[[], FilePlan],
+    *,
+    before_bytes: int,
+    instruction_target: InstructionTarget,
+    target_path: Path,
+    target_before_sha256: str,
+    proposal_sha256: str | None = None,
+    rule_id: str | None = None,
+    supersedes: Sequence[str] = (),
+    post_validator: Callable[[bytes], None] | None = None,
 ) -> dict[str, Any]:
     try:
         plan = planner()
+        if post_validator is not None:
+            post_validator(plan.after)
     except CoreError as exc:
         projected = exc.details.get("projected_bytes")
         return {
             "status": "blocked",
             "operation": "blocked",
+            "plan_hash": None,
             "projected_bytes": projected,
             "target_after_sha256": None,
             "error_code": exc.code,
@@ -51,11 +91,23 @@ def _projection(
             "diff": "",
         }
     projected = int(plan.to_dict()["projected_managed_block_bytes"])
+    after_sha = hashlib.sha256(plan.after).hexdigest()
+    plan_hash = compute_rule_plan_hash(
+        instruction_target=instruction_target,
+        target_path=target_path,
+        target_before_sha256=target_before_sha256,
+        target_after_sha256=after_sha,
+        operation=plan.action,
+        proposal_sha256=proposal_sha256,
+        rule_id=rule_id,
+        supersedes=supersedes,
+    )
     return {
         "status": "noop" if plan.action == "noop" else "ready",
         "operation": plan.action,
+        "plan_hash": plan_hash,
         "projected_bytes": projected,
-        "target_after_sha256": hashlib.sha256(plan.after).hexdigest(),
+        "target_after_sha256": after_sha,
         "error_code": None,
         "error_message": None,
         "capacity": plan.capacity_dict(),
@@ -69,12 +121,15 @@ def plan_rule(
     proposal: RuleProposal,
     target_file: Path,
     supersedes: str | Sequence[str] | None = None,
+    shadowed: bool | None = None,
+    post_validator: Callable[[bytes], None] | None = None,
 ) -> dict[str, Any]:
-    """Read-only rule plan with Unified Diff, 8 KiB budget bar, and replaced clauses."""
+    """Read-only rule plan with Unified Diff, 8 KiB budget bar, replaced clauses, and plan_hash."""
+    is_shadowed = _nonempty(target_file.with_name("AGENTS.override.md")) if shadowed is None else shadowed
     snapshot = read_document(
         path=target_file,
         target=proposal.instruction_target,
-        shadowed=_nonempty(target_file.with_name("AGENTS.override.md")),
+        shadowed=is_shadowed,
     )
     selected = normalize_supersedes(supersedes)
     replaced = [rule.to_dict() for rule in snapshot.rules if rule.rule_id in selected]
@@ -91,6 +146,12 @@ def plan_rule(
         **_projection(
             lambda: plan_deploy(snapshot=snapshot, proposal=proposal, supersedes=selected),
             before_bytes=snapshot.managed_block_bytes,
+            instruction_target=proposal.instruction_target,
+            target_path=snapshot.path,
+            target_before_sha256=snapshot.file_sha256,
+            proposal_sha256=proposal.proposal_sha256,
+            supersedes=selected,
+            post_validator=post_validator,
         ),
     }
 
@@ -100,13 +161,16 @@ def plan_revoke(
     rule_id: str,
     target_file: Path,
     target: InstructionTarget,
+    shadowed: bool | None = None,
+    post_validator: Callable[[bytes], None] | None = None,
 ) -> dict[str, Any]:
-    """Read-only revocation plan with Unified Diff and budget bar."""
+    """Read-only revocation plan with Unified Diff, budget bar, and plan_hash."""
     safe = validate_rule_id(rule_id)
+    is_shadowed = _nonempty(target_file.with_name("AGENTS.override.md")) if shadowed is None else shadowed
     snapshot: DocumentSnapshot = read_document(
         path=target_file,
         target=target,
-        shadowed=_nonempty(target_file.with_name("AGENTS.override.md")),
+        shadowed=is_shadowed,
     )
     matches = [rule for rule in snapshot.rules if rule.rule_id == safe]
 
@@ -126,7 +190,15 @@ def plan_revoke(
         "replaced_rules": [rule.to_dict() for rule in matches],
         "before_bytes": snapshot.managed_block_bytes,
         "budget_bytes": MAX_MANAGED_BLOCK_BYTES,
-        **_projection(_build, before_bytes=snapshot.managed_block_bytes),
+        **_projection(
+            _build,
+            before_bytes=snapshot.managed_block_bytes,
+            instruction_target=target,
+            target_path=snapshot.path,
+            target_before_sha256=snapshot.file_sha256,
+            rule_id=safe,
+            post_validator=post_validator,
+        ),
     }
 
 

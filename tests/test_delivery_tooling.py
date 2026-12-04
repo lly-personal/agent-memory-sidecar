@@ -33,6 +33,7 @@ class SyncReleaseVersionsTests(unittest.TestCase):
         files = (
             "pyproject.toml",
             "src/agent_memory_sidecar/__init__.py",
+            "skills/lly-memory/SKILL.md",
             "plugins/agent-memory-sidecar/.codex-plugin/plugin.json",
             "plugins/agent-memory-sidecar/.claude-plugin/plugin.json",
             ".claude-plugin/marketplace.json",
@@ -116,7 +117,7 @@ class VerifyReleaseSandboxTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "", "")
             if "-c" in command and "install_skill" in command[command.index("-c") + 1]:
                 skill_root = Path(command[-1])
-                entry = skill_root / "agent-memory" / "scripts" / "agent-memory.py"
+                entry = skill_root / "lly-memory" / "scripts" / "agent-memory.py"
                 entry.parent.mkdir(parents=True, exist_ok=True)
                 entry.write_text("# entry\n", encoding="utf-8")
                 entry_holder["entry"] = entry
@@ -164,8 +165,7 @@ class VerifyReleaseSandboxTests(unittest.TestCase):
             "status": "ok",
             "data": {
                 "rules": [{"id": "r1"}, {"id": "r2"}, {"id": "r3"}],
-                "pending_count": None,
-                "pending_status": "store_access_restricted",
+                "state_counts": {"生效中": 3, "已停用": 0},
             },
         }
         with tempfile.TemporaryDirectory() as tmp:

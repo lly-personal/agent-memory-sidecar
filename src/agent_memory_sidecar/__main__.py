@@ -3,16 +3,11 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 
+from .cli import main as cli_main
+
 
 def main(argv: Sequence[str] | None = None) -> int:
-    arguments = list(argv) if argv is not None else sys.argv[1:]
-    if arguments and arguments[0] == "runtime-hook":
-        from .runtime_hook import main as runtime_main
-
-        return runtime_main(arguments[1:])
-    from .cli import main as cli_main
-
-    return cli_main(arguments)
+    return cli_main(list(argv) if argv is not None else sys.argv[1:])
 
 
 if __name__ == "__main__":

@@ -10,16 +10,13 @@ import time
 import unittest
 from pathlib import Path
 
-from agent_memory_sidecar.database import CoreDatabase
 from agent_memory_sidecar.identity import ProjectIdentity
-from agent_memory_sidecar.runtime_ledger import RuntimeLedger
-from agent_memory_sidecar.runtime_package import (
-    build_runtime_artifact,
-    install_runtime_artifact,
-)
+from agent_memory_sidecar.proposal import RuleProposal
+from agent_memory_sidecar.rule_service import RuleService
+from agent_memory_sidecar.skill import CLI_ENTRY, install_skill
 
-TRANSACTION_BUDGET_MS = 10.0
-HOOK_SUBPROCESS_BUDGET_MS = 150.0
+PLAN_BUDGET_MS = 10.0
+SKILL_CLI_BUDGET_MS = 150.0
 
 
 class PerformanceTests(unittest.TestCase):
@@ -27,144 +24,91 @@ class PerformanceTests(unittest.TestCase):
         os.environ.get("AGENT_MEMORY_PERFORMANCE_MODE") in {"gate", "observe"},
         "performance requires an explicit gate or observation mode",
     )
-    def test_runtime_transaction_and_hook_subprocess_p95(self) -> None:
+    def test_rule_plan_and_self_contained_cli_p95(self) -> None:
         mode = os.environ["AGENT_MEMORY_PERFORMANCE_MODE"]
         rounds = 3
-        transaction_p95: list[float] = []
-        subprocess_p95: list[float] = []
+        plan_p95: list[float] = []
+        cli_p95: list[float] = []
         for _ in range(rounds):
-            transaction, hook = _measure_runtime_p95()
-            transaction_p95.append(transaction)
-            subprocess_p95.append(hook)
-        transaction_result = _median(transaction_p95)
-        subprocess_result = _median(subprocess_p95)
+            p_ms, c_ms = _measure_p95()
+            plan_p95.append(p_ms)
+            cli_p95.append(c_ms)
+        plan_result = _median(plan_p95)
+        cli_result = _median(cli_p95)
         print(
             json.dumps(
                 {
-                    "contract_version": "agent_memory_performance_measurement_v1",
+                    "contract_version": "agent_memory_performance_measurement_v2",
                     "mode": mode,
-                    "transaction_p95_ms": transaction_p95,
-                    "hook_subprocess_p95_ms": subprocess_p95,
-                    "decision_transaction_p95_ms": transaction_result,
-                    "decision_hook_subprocess_p95_ms": subprocess_result,
-                    "transaction_budget_ms": TRANSACTION_BUDGET_MS,
-                    "hook_subprocess_budget_ms": HOOK_SUBPROCESS_BUDGET_MS,
-                    "transaction_within_budget": (
-                        transaction_result <= TRANSACTION_BUDGET_MS
-                    ),
-                    "hook_subprocess_within_budget": (
-                        subprocess_result <= HOOK_SUBPROCESS_BUDGET_MS
-                    ),
+                    "per_turn_hook_overhead_ms": 0.0,
+                    "rule_plan_p95_ms": plan_p95,
+                    "skill_cli_p95_ms": cli_p95,
+                    "decision_rule_plan_p95_ms": plan_result,
+                    "decision_skill_cli_p95_ms": cli_result,
                 },
                 separators=(",", ":"),
             )
         )
         _enforce_local_budget(
             mode=mode,
-            transaction_result=transaction_result,
-            subprocess_result=subprocess_result,
-            transaction_p95=transaction_p95,
-            subprocess_p95=subprocess_p95,
+            plan_result=plan_result,
+            cli_result=cli_result,
+            plan_p95=plan_p95,
+            cli_p95=cli_p95,
         )
 
     def test_hosted_observation_does_not_claim_local_qualification(self) -> None:
-        _enforce_local_budget(
-            mode="observe",
-            transaction_result=50.0,
-            subprocess_result=250.0,
-            transaction_p95=[50.0],
-            subprocess_p95=[250.0],
-        )
+        _enforce_local_budget(mode="observe", plan_result=50.0, cli_result=250.0, plan_p95=[50.0], cli_p95=[250.0])
         with self.assertRaises(AssertionError):
-            _enforce_local_budget(
-                mode="gate",
-                transaction_result=50.0,
-                subprocess_result=250.0,
-                transaction_p95=[50.0],
-                subprocess_p95=[250.0],
-            )
+            _enforce_local_budget(mode="gate", plan_result=50.0, cli_result=250.0, plan_p95=[50.0], cli_p95=[250.0])
 
 
-def _measure_runtime_p95() -> tuple[float, float]:
+def _measure_p95() -> tuple[float, float]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        codex_home = root / "codex"
-        store = codex_home / "agent-memory-sidecar" / "memory.sqlite"
         project = root / "project"
-        store.parent.mkdir(parents=True)
         project.mkdir()
-        identity = ProjectIdentity(
-            cwd=str(project),
-            repo_root=str(project),
-            branch=None,
-            scope_key=str(project),
+        (project / "AGENTS.md").write_text("# Project\n", encoding="utf-8")
+        identity = ProjectIdentity(cwd=str(project), repo_root=str(project), branch=None, scope_key=str(project))
+        service = RuleService(identity=identity, state_dir=root / "state")
+        proposal = RuleProposal.from_payload(
+            {
+                "trigger": "When editing Python modules.",
+                "action": "Run unit tests with -B.",
+                "skip_boundary": "Skip for doc-only changes.",
+                "scope": "project",
+                "why": "Keep workspace clean.",
+                "evidence": "Observed in project.",
+                "instruction_target": "project_agents",
+            }
         )
-        with CoreDatabase(
-            store,
-            create=True,
-            now="2026-07-24T00:00:00+00:00",
-        ) as db:
-            RuntimeLedger(db).capture_prompt(
-                identity=identity,
-                source_session="performance-session",
-                prompt="warmup",
-                metadata={},
-            )
+        plan_ms: list[float] = []
+        for _ in range(30):
+            started = time.perf_counter()
+            service.plan_deploy(proposal=proposal)
+            plan_ms.append((time.perf_counter() - started) * 1000)
 
-        transaction_ms: list[float] = []
-        with CoreDatabase(store, runtime=True) as db:
-            ledger = RuntimeLedger(db)
-            for index in range(60):
-                started = time.perf_counter()
-                ledger.capture_prompt(
-                    identity=identity,
-                    source_session="performance-session",
-                    prompt=f"transaction {index}",
-                    metadata={},
-                )
-                transaction_ms.append((time.perf_counter() - started) * 1000)
-
-        artifact = install_runtime_artifact(
-            artifact=build_runtime_artifact(),
-            runtime_root=root / "runtime",
-        )
-        command = [
-            str(Path(sys.executable).resolve()),
-            str(artifact),
-            "runtime-hook",
-        ]
-        environment = {**os.environ, "CODEX_HOME": str(codex_home)}
-        subprocess_ms: list[float] = []
-        for index in range(55):
-            payload = json.dumps(
-                {
-                    "hook_event_name": "UserPromptSubmit",
-                    "session_id": "performance-session",
-                    "cwd": str(project),
-                    "scope_key": str(project),
-                    "prompt": f"subprocess {index}",
-                }
-            )
+        skill_plan = install_skill(root=root / "skills")
+        entry = skill_plan.path / CLI_ENTRY
+        env = {**os.environ, "CODEX_HOME": str(root / "codex"), "AGENT_MEMORY_STATE_DIR": str(root / "state")}
+        cli_ms: list[float] = []
+        for idx in range(20):
             started = time.perf_counter()
             completed = subprocess.run(
-                command,
-                input=payload,
+                [sys.executable, "-B", "-S", str(entry), "--cwd", str(project), "rule", "list"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
-                errors="replace",
-                env=environment,
-                timeout=5,
+                env=env,
+                timeout=10,
                 check=False,
             )
-            duration_ms = (time.perf_counter() - started) * 1000
-            if index >= 5:
-                subprocess_ms.append(duration_ms)
-            if completed.returncode != 0 or not completed.stdout:
-                raise AssertionError(
-                    f"runtime hook failed: returncode={completed.returncode} stderr={completed.stderr}"
-                )
-        return _p95(transaction_ms), _p95(subprocess_ms)
+            dur = (time.perf_counter() - started) * 1000
+            if idx >= 3:
+                cli_ms.append(dur)
+            if completed.returncode != 0:
+                raise AssertionError(completed.stderr or completed.stdout)
+        return _p95(plan_ms), _p95(cli_ms)
 
 
 def _p95(values: list[float]) -> float:
@@ -183,21 +127,17 @@ def _median(values: list[float]) -> float:
 def _enforce_local_budget(
     *,
     mode: str,
-    transaction_result: float,
-    subprocess_result: float,
-    transaction_p95: list[float],
-    subprocess_p95: list[float],
+    plan_result: float,
+    cli_result: float,
+    plan_p95: list[float],
+    cli_p95: list[float],
 ) -> None:
     if mode != "gate":
         return
-    if transaction_result > TRANSACTION_BUDGET_MS:
-        raise AssertionError(
-            f"transaction p95 rounds={transaction_p95} result={transaction_result}"
-        )
-    if subprocess_result > HOOK_SUBPROCESS_BUDGET_MS:
-        raise AssertionError(
-            f"hook subprocess p95 rounds={subprocess_p95} result={subprocess_result}"
-        )
+    if plan_result > PLAN_BUDGET_MS:
+        raise AssertionError(f"rule plan p95 rounds={plan_p95} result={plan_result}")
+    if cli_result > SKILL_CLI_BUDGET_MS:
+        raise AssertionError(f"skill cli p95 rounds={cli_p95} result={cli_result}")
 
 
 if __name__ == "__main__":

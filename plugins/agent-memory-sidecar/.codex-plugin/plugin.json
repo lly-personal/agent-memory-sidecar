@@ -1,7 +1,7 @@
 {
   "name": "agent-memory-sidecar",
-  "version": "2.0.0",
-  "description": "Single-source thin cold-start anchor for Agent Memory v2.",
+  "version": "3.0.0",
+  "description": "Single-source thin cold-start anchor for Agent Memory v3.",
   "author": {
     "name": "IIyaqoo",
     "url": "https://github.com/IIyaqoo"
@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "Agent Memory",
     "shortDescription": "从不可变正式版安装 Agent Memory 并同步四宿主全局规范",
-    "longDescription": "单源薄冷启动入口：校验不可变 GitHub Release 后安装 Agent Memory Core、配置 Codex L3 运行时，或执行 L1 四宿主全局指令同步。",
+    "longDescription": "单源薄冷启动入口：校验不可变 GitHub Release 后安装 Agent Memory Core、部署四宿主共享 lly-memory 技能，或执行四宿主全局指令同步。",
     "developerName": "IIyaqoo",
     "category": "Productivity",
     "capabilities": ["Immutable release install", "Four-host global instruction sync"],

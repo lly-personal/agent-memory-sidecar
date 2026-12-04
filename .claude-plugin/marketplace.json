@@ -1,13 +1,13 @@
 {
   "name": "agent-memory",
   "owner": {"name": "IIyaqoo", "url": "https://github.com/IIyaqoo"},
-  "description": "Agent Memory thin cold-start anchor for L1 global instruction sync and Codex L3 setup.",
+  "description": "Agent Memory thin cold-start anchor for four-host global instruction sync and shared lly-memory setup.",
   "plugins": [
     {
       "name": "agent-memory-sidecar",
       "source": ".",
-      "version": "2.0.0",
-      "description": "Single-source thin cold-start anchor for Agent Memory v2.",
+      "version": "3.0.0",
+      "description": "Single-source thin cold-start anchor for Agent Memory v3.",
       "author": {"name": "IIyaqoo", "url": "https://github.com/IIyaqoo"},
       "repository": "https://github.com/lly-personal/agent-memory-sidecar",
       "skills": [

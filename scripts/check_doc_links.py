@@ -50,6 +50,8 @@ ACTIVE_DOCUMENTS = (
     ROOT / "docs" / "decisions" / "0083-multihost-capability-ladder.zh.md",
     ROOT / "docs" / "decisions" / "0084-retire-scheduled-scout-and-ux-convergence.zh.md",
     ROOT / "docs" / "decisions" / "0085-v2-ablation-and-core-convergence.zh.md",
+    ROOT / "docs" / "decisions" / "0086-v3-four-host-isomorphic-convergence.zh.md",
+    ROOT / "skills" / "lly-memory" / "SKILL.md",
     ROOT / "specs" / "README.md",
     ROOT / "specs" / "agent-memory-core-v1.md",
     ROOT / "specs" / "global-instruction-sync-v1.md",

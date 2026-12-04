@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     boot_p.add_argument("--repository", default=DEFAULT_REPO)
     boot_p.add_argument("--version", default=None)
     boot_p.add_argument("--apply", action="store_true")
-    boot_p.add_argument("--l1-only", action="store_true", help="Install Core wheel only for L1 sync hosts without configuring Codex Hooks.")
+    boot_p.add_argument("--l1-only", action="store_true", help="Install Core wheel only without running shared lly-memory skill setup.")
     boot_p.add_argument("--global-rules-source", default=None)
     args = parser.parse_args(argv)
     try:

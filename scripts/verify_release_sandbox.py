@@ -130,16 +130,11 @@ def _extract_verified_command_execution(ndjson_text: str, candidate_entry: Path)
     _require(envelope.get("status") == "ok", "sandbox_gate_candidate_status_not_ok")
     data = envelope.get("data")
     _require(isinstance(data, dict) and isinstance(data.get("rules"), list), "sandbox_gate_rules_count_invalid")
-    pending_count = data.get("pending_count")
-    pending_status = data.get("pending_status")
-    if pending_count is None:
-        _require(pending_status == "store_access_restricted", "sandbox_gate_unexpected_null_pending_status")
+    _require(isinstance(data.get("state_counts"), dict), "sandbox_gate_state_counts_invalid")
     return {
         "candidate_rc": 0,
         "status": envelope["status"],
         "rules_count": len(data["rules"]),
-        "pending_count": pending_count,
-        "pending_status": pending_status,
         "verified_via": "codex_exec_json_command_execution",
     }
 
@@ -227,7 +222,7 @@ def verify_candidate_in_codex_sandbox(
         )
         _require(materialize.returncode == 0, "sandbox_gate_skill_materialize_failed")
 
-        skill_dir = skill_root / "agent-memory"
+        skill_dir = skill_root / "lly-memory"
         candidate_entry = skill_dir / "scripts" / "agent-memory.py"
         _require(candidate_entry.is_file(), "sandbox_gate_installed_entry_missing")
         skill_sha256 = _tree_sha256(skill_dir)
@@ -236,13 +231,11 @@ def verify_candidate_in_codex_sandbox(
             "Execute this single read-only shell command verbatim and reply `done`: "
             f'python -B -S "{candidate_entry}" rule list'
         )
-        probe_env = None
+        probe_env = dict(os.environ)
+        probe_env["AGENT_MEMORY_STATE_DIR"] = str(stage / "state")
         if codex_home is not None:
-            probe_env = dict(os.environ)
             probe_env["CODEX_HOME"] = str(active_codex_home)
-        probe_kwargs: dict[str, Any] = {"input_text": prompt, "timeout": 120}
-        if probe_env is not None:
-            probe_kwargs["env"] = probe_env
+        probe_kwargs: dict[str, Any] = {"input_text": prompt, "timeout": 120, "env": probe_env}
         probe = runner(
             [str(codex_exe), "exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-C", str(root), "-"],
             **probe_kwargs,

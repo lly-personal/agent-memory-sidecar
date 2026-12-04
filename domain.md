@@ -1,36 +1,36 @@
-# Agent Memory v2.0 领域词汇
+# Agent Memory v3.0 领域词汇
 
 - Status: active
 - Owner layer: project_docs
-- Applies when: 命名 Agent Memory 的规则、授权、同步、状态与证据。
+- Applies when: 命名 Agent Memory 的规则、六态路由、锁内校验、同步与证据。
 - Avoid when: 只需执行普通项目工作。
 - Last verified: 2026-12-04
-- Evidence: [L1](docs/specs/axioms.md)、[L2](docs/specs/topology.md)、[L3](docs/specs/interface.md)、[ADR 0085](docs/decisions/0085-v2-ablation-and-core-convergence.zh.md)
+- Evidence: [L1](docs/specs/axioms.md)、[L2](docs/specs/topology.md)、[L3](docs/specs/interface.md)、[ADR 0085](docs/decisions/0085-v2-ablation-and-core-convergence.zh.md)、[ADR 0086](docs/decisions/0086-v3-four-host-isomorphic-convergence.zh.md)
 
 ## 规则与行为权威
 
-- `confirmed_rule`：用户明确授权、通过七字段校验并持久化为 `When / Do / Skip` 的协作规则。
+- `confirmed_rule`：用户明确确认、通过七字段校验并持久化为 `When / Do / Skip` 的协作规则。
 - `rule_id`：由 `(instruction_target, trigger, action, skip_boundary)` 确定性派生的 `rule_<12-hex>` 标识。
 - `instruction_target`：原生行为 owner，只允许 `project_agents` 或 `global_agents`。
 - `managed_instruction_block`：`AGENTS.md` 中由 `<!-- agent-memory:confirmed-rules:start/end -->` 包裹的有界规则区块（上限 `8,192 B`）；区块外字节归用户。
-- `rule_plan_v2`：`rule plan` 的只读预演输出，包含标准 Unified Diff、容量测量、人类可读预算条与被替换条款清单。
-- `publication_required`：全局规则已完成源与本机目标双写，但私有 Git 尚需 commit/push；它不代表本机未生效。
+- `rule_plan_v2`：`rule plan` 的只读预演输出，包含标准 Unified Diff、容量测量、`budget_bar`、`replaced_rules` 与确定性 `plan_hash`。
+- `six_outcome_routing`：会话经验沉淀的六态归属分流（`already_covered`、`no_persistent_owner`、确定性门禁脚本、当前项目 `AGENTS.md`·ADR、按需个人技能、全局受管规则块）。
+- `publication_required`：全局规则已完成本机可编辑源与已接入四宿主投影原子同写，但私有 Git 尚需 commit/push 以供他机同步。
 
-## 授权与运行时
+## 排他锁与最小状态
 
-- `approval_ref`：Codex Hook 随当前用户消息输出的 `<=48 B` 纯锚点（`approval_ref=user_prompt:<event_id>`），用于一次确定性授权消费。
-- `immutable_runtime`：LF 规范化、内容寻址的 zipapp（`agent-memory-<16hex>.pyz`），仅供 Codex Hook 调用。
-- `Core Store`：保留 Core v1 七表结构的私有 SQLite（`memory.sqlite`），实现现有工作站零迁移升级，不保存规则或 prompt 正文。
+- `plan_hash`：绑定目标路径、操作、前像/后像 SHA-256 与提案摘要的确定性校验值；`rule apply / revoke` 与 `sync --apply` 均在 `lock_paths()` 排他锁内重验。
+- `editable_source_root`：`instruction-sync.json` 中记录的本机可编辑规范 Git 签出目录，与远端只读同步快照 `source_root` 解耦，消除双源脑裂。
 - `physical_target_containment`：拒绝用户或仓库可控的 symlink、Windows reparse point、非普通文件与多硬链接；不误拒 POSIX OS 顶层目录映射（如 `/var -> /private/var`）。
 
-## 多宿主同步与分发
+## 多宿主同构分发
 
-- `global_instruction_sync_v1`：`agent-memory sync` 的四宿主全文档分发契约（Codex / Pi `AGENTS.md`、Claude `CLAUDE.md`、Antigravity `01/02` 双文件 `<=24,000 B` 切分）。
-- `global_instruction_binding`：本机保存的规范源路径、commit 与完整文件 hash 元数据，用于漂移校验。
-- `thin_bootstrap_anchor`：唯一单源冷启动入口（`plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/`），仅验证不可变 Release 后安装 Core 或执行同步。
+- `lly-memory`：四宿主共享的按需技能（`~/.agents/skills/lly-memory` + `~/.claude/skills/lly-memory`），承载项目全景速览、跨端会话复盘分流与规则演进，平时 0 字节常驻负担。
+- `session_digest`：`agent-memory digest --workspace <dir>` 输出的工作区有界、凭据脱敏的本机四端会话摘要（Pi 支持活跃 `/tree` 分支过滤，T3 配合原生 MCP）。
+- `global_instruction_sync_v2`：四宿主全局规范同步与绑定状态契约（Codex / Pi `AGENTS.md`、Claude `CLAUDE.md`、Antigravity `01/02` 双文件 `<=24,000 B` 切分及双文件组合摘要）。
 
 ## 状态与证据
 
 - `生效中`：实际目标 `AGENTS.md` 中可解析且未被非空 `AGENTS.override.md` 屏蔽的规则。
 - `已停用`：刚撤销或被 `AGENTS.override.md` 屏蔽的规则。
-- `configured_readiness` / `native_ingress` / `transport_observed` / `instruction_deployed` / `model_adoption_observed` / `continuity_observed` / `product_effect_observed`：逐级独立的证据层，低层不代签高层。
+- `configured_readiness` / `instruction_deployed` / `model_adoption_observed` / `continuity_observed` / `product_effect_observed`：逐级独立的证据层，低层不代签高层。
