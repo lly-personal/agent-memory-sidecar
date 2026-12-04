@@ -1,5 +1,5 @@
-"""Publish user-authorized collaboration rules to Codex instructions."""
+"""Authorized collaboration-rule publisher and four-host global instruction sync."""
 
 __all__ = ["__version__"]
 
-__version__ = "0.8.0"
+__version__ = "2.0.0"

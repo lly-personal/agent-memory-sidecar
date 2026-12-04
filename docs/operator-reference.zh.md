@@ -2,7 +2,7 @@
 
 > [!WARNING]
 > **已归档的历史快照（`Last verified: 2026-08-22`）**：本文档仅保留早期 Core v1 设计与操作溯源，其中旧版本号（如 `v0.3.11` / `Bootstrap 2.2.0` / `Scout 5.6`）与旧命令流程已被取代，**不作为当前操作入口**。
-> 请改用现行入口：日常使用见 [user-guide.zh.md](user-guide.zh.md)，安装与四宿主边界见 [README.md](../README.md) 与 [COMPATIBILITY.md](../COMPATIBILITY.md)，工作站同步见 [workstation-reconcile.zh.md](sops/workstation-reconcile.zh.md)，发布流程见 [release-promotion-v1.md](../specs/release-promotion-v1.md)。
+> 请改用现行入口：日常使用见 [user-guide.zh.md](user-guide.zh.md)，安装与四宿主边界见 [README.md](../README.md) 与 [COMPATIBILITY.md](../COMPATIBILITY.md)，v2.0 架构收敛见 [ADR 0085](decisions/0085-v2-ablation-and-core-convergence.zh.md)，发布流程见 [release-promotion-v1.md](../specs/release-promotion-v1.md)。
 
 - Status: archived (legacy snapshot; superseded — see banner above)
 - Owner layer: project_docs

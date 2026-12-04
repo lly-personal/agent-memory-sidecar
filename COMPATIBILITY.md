@@ -2,6 +2,7 @@
 
 | Release lane | Core | Plugin | Bootstrap | Scout | Review Pack | Python |
 |---|---:|---:|---:|---:|---:|---|
+| v2.0.0 | 2.0.0 | 2.0.0 | retired | retired | retired | 3.11–3.13 |
 | v0.8.0 | 0.8.0 | 1.13.0 | 2.7.0 | 5.21.0 | v8 | 3.11–3.13 |
 | v0.7.7 | 0.7.7 | 1.12.7 | 2.6.4 | 5.20.4 | v8 | 3.11–3.13 |
 | v0.7.6 | 0.7.6 | 1.12.6 | 2.6.3 | 5.20.3 | v8 | 3.11–3.13 |
@@ -171,25 +172,27 @@ Core 0.7.2 hardens Windows deep-path `instructions sync`, rollback ownership/jou
 
 Core 0.7.3 closes post-delivery peer-review findings from `v0.7.2`: restricts `doctor()` Hook interpreter execution strictly to the bound Sidecar runtime entry after Hook identity verification, marks `config_written` prior to `atomic_write` in `instruction_sync.py` so post-replace failures still restore configuration before removing snapshots, and binds POSIX `dir_fd` operations throughout `unenroll_antigravity`. Scout 5.20.2 enforces zero-exemption project/Skill output protection independently of `app_data_dir`, collects full Git snapshots after output authorization and before writing capture files, pins POSIX transcript reads via `dir_fd`, adds claim `layer` and `environment` qualifiers to `render_conversation_brief()`, validates Review Packs before inspecting `project_map` in `prepare_delivery()`, and scopes empty `evolution` tab visibility in `assets/project-map.html` to the currently selected object. Bootstrap 2.6.2 and Plugin 1.12.3 carry the aligned bundle, and active docs (`README.md`, `topology.md`, `docs/README.md`, `specs/public-distribution-v1.md`, `docs/codex-desktop-setup.md`, `AGENTS.md`) are aligned to all four hosts. Active Project v7/v8, Review Pack v8/v9, and Delivery v2 wire contracts remain unchanged; Freeze Gate rows remain unverified/rejected until natural use produces same-identity evidence.
 
+Core 2.0.0 and Plugin 2.0.0 execute ADR 0085 ablation and UX convergence: retire `global-owner-scout`, `agent-memory-workstation-bootstrap`, `engineering-contract-review`, `scripts/deploy_multihost.py`, `core_cutover.py`, duplicate `.agents/skills/agent-memory-bootstrap-anchor`, passive `AMBIENT_V4` per-turn prompt injection, `proposal` CLI ceremonies, and 32-hex `selection_token` Scout bundles; elevate L1 multi-host sync to top-level `agent-memory sync` (keeping `instructions sync` alias); converge L3 Codex-only commands to `rule list | plan | apply | revoke` with Unified Diff + 8 KiB budget bars and `--format human|json`; slim Codex ingress hook to `<=48 B` pure `approval_ref`; preserve the Core v1 seven-table SQLite schema unchanged for zero-migration Windows/macOS upgrades; add read-only dirty-journal preflight checks in `setup` and `doctor`; and replace dual 488-line resolvers with one `<=200`-line single-source `install.py` thin anchor. Pre-Core-v1 (`< v0.3.0`) stores upgrade via immutable `v0.8.0` first. Natural-use adoption rows remain separate from engineering release gates.
+
 ## Core User Journey Status (Anti-Snowball Freeze Gate)
 
 | Journey | Status | Last Real Evidence | Freeze Rule |
 |---|---|---|---|
-| 显式记住（Codex L3） | `UNVERIFIED_SINCE v0.5.4` | Isolated CLI/Hook pass (`v0.6.16`); natural Desktop UX pending | No new Core rule-write schema or host expansion while unverified `>= 2` releases |
-| 被动建议与确认（Codex L3） | `UNVERIFIED_SINCE v0.5.4` | Isolated CLI/Hook pass (`v0.6.16`); natural Desktop UX pending | No new proposal/confirmation schema while unverified `>= 2` releases |
-| 真实撤销与新任务生效（Codex L3） | `UNVERIFIED_SINCE v0.5.4` | Isolated CLI/Hook pass (`v0.6.16`); natural Desktop UX pending | Only bugfixes and burden reduction allowed until observed naturally |
-| Scout 首次阅读、视图与续接（L2） | `REJECTED` (repairing) | 2026-11-04 / 2026-11-23 user UX critique & browser render audit | Frozen for new `*_vN` contracts or new hosts until UX repairs are accepted in natural use |
+| 显式记住（Codex L3） | `UNVERIFIED_SINCE v0.5.4` | Isolated CLI/Hook pass (`v2.0.0` burden reduction); natural Desktop UX pending | No new Core rule-write schema or host expansion while unverified `>= 2` releases |
+| 被动建议与确认（Codex L3） | Retired (`v2.0.0`, ADR 0085) | Retired by user decision B1 (`v0.8.0` historical anchor) | Passive per-turn ambient discovery retired |
+| 真实撤销与新任务生效（Codex L3） | `UNVERIFIED_SINCE v0.5.4` | Isolated CLI/Hook pass (`v2.0.0` burden reduction); natural Desktop UX pending | Only bugfixes and burden reduction allowed until observed naturally |
+| Scout 首次阅读、视图与续接（L2） | Retired (`v2.0.0`, ADR 0085) | Retired by user decision A1 (`v0.8.0` historical anchor) | Project review delegated to standalone product/audit tools |
 
-- **Freeze Policy**: Allowed states are strictly `VERIFIED_NATURAL`, `REJECTED`, and `UNVERIFIED_SINCE <ver>`. Whenever any journey is `REJECTED` or unverified across `>= 2` releases, new `*_vN` contracts and new host expansions on that surface are frozen (bugfixes and cognitive-burden reduction remain allowed) until natural use produces same-identity evidence. Never ask the user to perform artificial acceptance drills solely to unfreeze a row.
+- **Freeze Policy**: Allowed active states are strictly `VERIFIED_NATURAL`, `REJECTED`, and `UNVERIFIED_SINCE <ver>`. Whenever any active journey is `REJECTED` or unverified across `>= 2` releases, new `*_vN` contracts and new host expansions on that surface are frozen (bugfixes and cognitive-burden reduction remain allowed) until natural use produces same-identity evidence. Never ask the user to perform artificial acceptance drills solely to unfreeze a row.
 
 ## Multi-Host Capability Ladder & L3 ADR Gate
 
 | Level | Capability | Codex | Pi | Claude Code | Antigravity |
 |---|---|---|---|---|---|
-| **Level 1** | On-demand global instruction sync (`instructions sync`) | Active (`~/.codex/AGENTS.md`) | Active (`AGENTS.md` + registry) | Active (explicit opt-in `~/.claude/CLAUDE.md` + registry) | Active (explicit opt-in two-file `rules/01-global-charter.md` + `02-confirmed-rules.md`, `<= 24 KB` each) |
-| **Level 2** | Read-only Scout / engineering review | Active (Project v7 / Pack v8) | Candidate (Project v8 / Pack v9, `observed_only`) | Candidate (Project v8 / Pack v9, `observed_only`) | Candidate (Project v8 / Pack v9, `observed_only`, current session) |
-| **Level 3** | Rule approval & `AGENTS.md` mutation | Active (Core CLI + Hooks; `$CODEX_HOME/skills/agent-memory`) | **Blocked pending ADR** | **Blocked pending ADR** | **Blocked pending ADR** |
+| **Level 1** | On-demand global instruction sync (`agent-memory sync` / `instructions sync`) | Active (`~/.codex/AGENTS.md`) | Active (`AGENTS.md` + registry) | Active (explicit opt-in `~/.claude/CLAUDE.md` + registry) | Active (explicit opt-in two-file `rules/01-global-charter.md` + `02-confirmed-rules.md`, `<= 24 KB` each) |
+| **Level 2** | Read-only Scout | Retired in `v2.0.0` (`v0.8.0` anchor) | Retired in `v2.0.0` | Retired in `v2.0.0` | Retired in `v2.0.0` |
+| **Level 3** | Rule approval & `AGENTS.md` mutation (`rule list / plan / apply / revoke`) | Active (Core CLI + slimmed `<=48 B` Hook; `$CODEX_HOME/skills/agent-memory`) | **Blocked pending ADR** | **Blocked pending ADR** | **Blocked pending ADR** |
 
-- **Mandatory ADR Gate before Level 3 for Pi / Claude Code / Antigravity**: No non-Codex rule-write path, proposal/confirm store, or confirmation Hook may be introduced until a new accepted ADR defines an unforgeable host-native confirmation primitive bound to runtime identity. Keyword/natural-language matching or model self-reporting is explicitly forbidden.
-- **Scheduled Retirement (ADR 0084)**: Scheduled automation (`rolling_72h`, `::inbox-item`, `apply_enrollment`, `global_owner_scout_enrollment_pack_v1`, `global_owner_scout_host_profile_v1`) is formally retired in `v0.8.0` (`v0.7.7` remains the immutable historical anchor).
-- **Pre-Release Anti-Overfitting Gate (ADR 0084)**: User- or Agent-facing Skill/prompt/presentation changes require pre-tag old-vs-new isolated A/B + unseen-repo + ordinary-task counterfactual + cross-family blind review before immutable tagging (engineering gate only; never substitutes for `VERIFIED_NATURAL`).
+- **Mandatory ADR Gate before Level 3 for Pi / Claude Code / Antigravity**: No non-Codex rule-write path or confirmation Hook may be introduced until a new accepted ADR defines an unforgeable host-native confirmation primitive bound to runtime identity. Keyword/natural-language matching, agent-answerable TTY prompts, or model self-reporting are explicitly forbidden.
+- **v2.0 Ablation & Historical Anchor (ADR 0085)**: Scout, Workstation Bootstrap, Engineering Contract Review, passive `AMBIENT_V4` discovery, and `core-cutover` are retired in `v2.0.0` (`v0.8.0` remains the immutable historical rollback and pre-Core-v1 two-hop upgrade anchor).
+- **Engineering vs. Natural-Use Gate**: Burden-reduction releases qualify on automated invariant tests, Windows/POSIX containment & ACL tests, clean-room sandbox execution, and cross-family blind review; `VERIFIED_NATURAL` remains independently governed by real daily usage.

@@ -30,11 +30,7 @@ from agent_memory_sidecar.codex_integration import (
 from agent_memory_sidecar.database import CoreDatabase
 from agent_memory_sidecar.errors import CoreError
 from agent_memory_sidecar.identity import ProjectIdentity, resolve_identity
-from agent_memory_sidecar.proposal import (
-    RuleBundle,
-    RuleProposal,
-    review_selection_token,
-)
+from agent_memory_sidecar.proposal import RuleProposal
 from agent_memory_sidecar.runtime_ledger import RuntimeLedger
 from agent_memory_sidecar.runtime_package import (
     build_runtime_artifact,
@@ -129,17 +125,27 @@ class CliAndPackageTests(unittest.TestCase):
             self.assertEqual(1, len(rules))
             invoke("rule", "revoke", rules[0]["id"], "--approval-ref", approval())
             self.assertEqual([], invoke("rule", "list", "--target", "project_agents")["data"]["rules"])
-            invoke("proposal", "create", "--from-json", content, "--source-event", approval("以后也按这个要求处理。"))
-            pending = invoke("rule", "list", "--target", "project_agents")["data"]
-            self.assertEqual([], pending["rules"])
-            self.assertEqual(1, pending["pending_count"])
+            self.assertEqual(
+                "invalid_request",
+                invoke("proposal", "create", "--from-json", content, "--source-event", approval("以后也按这个要求处理。"), success=False)["error"]["code"],
+            )
+            planned = invoke("rule", "plan", "--from-json", content)["data"]
+            self.assertEqual("ready", planned["status"])
+            self.assertIn("diff", planned)
+            self.assertIn("budget_bar", planned)
+            self.assertEqual([], invoke("rule", "list", "--target", "project_agents")["data"]["rules"])
             confirmation = approval("记住")
-            invoke("proposal", "confirm", "--from-json", content, "--approval-ref", confirmation)
+            applied = invoke("rule", "apply", "--from-json", content, "--approval-ref", confirmation)["data"]
+            self.assertIn("diff", applied)
+            self.assertIn("budget_bar", applied)
             active = invoke("rule", "list", "--target", "project_agents")["data"]
             self.assertEqual(1, len(active["rules"]))
             self.assertEqual(0, active["pending_count"])
-            self.assertNotEqual("ok", invoke("proposal", "confirm", "--from-json", content,
+            self.assertNotEqual("ok", invoke("rule", "apply", "--from-json", content,
                                              "--approval-ref", confirmation, success=False)["status"])
+            revoke_plan = invoke("rule", "plan", "--revoke", active["rules"][0]["id"])["data"]
+            self.assertEqual("ready", revoke_plan["status"])
+            self.assertIn("diff", revoke_plan)
             revoke = approval("撤销这条本项目规则。")
             invoke("rule", "revoke", active["rules"][0]["id"], "--approval-ref", revoke)
             self.assertEqual([], invoke("rule", "list", "--target", "project_agents")["data"]["rules"])
@@ -162,7 +168,7 @@ class CliAndPackageTests(unittest.TestCase):
         self._assert_committed_cleanup_failure("agent_memory_sidecar.rule_service.shutil.rmtree")
 
     def test_cli_reports_committed_state_after_lock_release_failure(self) -> None:
-        self._assert_committed_cleanup_failure("agent_memory_sidecar.instructions._release_file_lock")
+        self._assert_committed_cleanup_failure("agent_memory_sidecar.instructions.release_file_lock")
 
     def _assert_committed_cleanup_failure(self, fault_target: str) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -191,19 +197,20 @@ class CliAndPackageTests(unittest.TestCase):
 
     def test_public_help_only_advertises_new_surface(self) -> None:
         help_text = cli.build_parser().format_help()
-        self.assertIn("{rule,setup,doctor,instructions}", help_text)
+        self.assertIn("{sync,rule,setup,doctor}", help_text)
         self.assertNotIn("remember", help_text)
         self.assertNotIn("forget", help_text)
         self.assertNotIn("status", help_text)
+        self.assertNotIn("proposal", help_text)
 
-    def test_supersedes_is_repeatable_for_deploy_and_proposals(self) -> None:
+    def test_supersedes_is_repeatable_for_apply_and_plan(self) -> None:
         parser = cli.build_parser()
         first = "rule_000000000001"
         second = "rule_000000000002"
-        deploy = parser.parse_args(
+        applied = parser.parse_args(
             [
                 "rule",
-                "deploy",
+                "apply",
                 "--from-json",
                 "{}",
                 "--approval-ref",
@@ -214,13 +221,11 @@ class CliAndPackageTests(unittest.TestCase):
                 second,
             ]
         )
-        self.assertEqual(deploy.supersedes, [first, second])
-        create = parser.parse_args(
+        self.assertEqual(applied.supersedes, [first, second])
+        planned = parser.parse_args(
             [
-                "proposal",
-                "create",
-                "--source-event",
-                "opaque",
+                "rule",
+                "plan",
                 "--from-json",
                 "{}",
                 "--supersedes",
@@ -229,25 +234,15 @@ class CliAndPackageTests(unittest.TestCase):
                 second,
             ]
         )
-        self.assertEqual(create.supersedes, [first, second])
+        self.assertEqual(planned.supersedes, [first, second])
 
-    def test_rule_bundle_and_target_scoped_list_are_public(self) -> None:
+    def test_rule_plan_and_target_scoped_list_are_public(self) -> None:
         parser = cli.build_parser()
-        listing = parser.parse_args(
-            ["rule", "list", "--target", "global_agents"]
-        )
+        listing = parser.parse_args(["rule", "list", "--target", "global_agents"])
         self.assertEqual(listing.target, "global_agents")
-        bundle = parser.parse_args(
-            [
-                "rule",
-                "deploy-bundle",
-                "--from-json",
-                '{"contract_version":"rule_revision_bundle_v2","target_before_sha256":"' + ("0" * 64) + '","items":[]}',
-                "--approval-ref",
-                "opaque",
-            ]
-        )
-        self.assertEqual(bundle.operation, "rule.deploy_bundle")
+        planned = parser.parse_args(["rule", "plan", "--revoke", "rule_000000000001"])
+        self.assertEqual(planned.operation, "rule.plan")
+        self.assertEqual(planned.revoke, "rule_000000000001")
 
     def test_unknown_legacy_command_returns_result_v1_and_exit_one(self) -> None:
         output = io.StringIO()
@@ -318,13 +313,7 @@ class CliAndPackageTests(unittest.TestCase):
                 )
                 self.assertEqual(target["remaining_bytes"], 8192)
 
-    def test_rule_deploy_bundle_cli_applies_one_atomic_operation(self) -> None:
-        self._assert_cli_bundle_confirmation(markdown_escaped=False)
-
-    def test_rule_deploy_bundle_cli_accepts_markdown_escaped_selection(self) -> None:
-        self._assert_cli_bundle_confirmation(markdown_escaped=True)
-
-    def _assert_cli_bundle_confirmation(self, *, markdown_escaped: bool) -> None:
+    def test_rule_plan_and_apply_cli_emit_unified_diff_and_budget_bar(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             store = root / "memory.sqlite"
@@ -335,91 +324,38 @@ class CliAndPackageTests(unittest.TestCase):
             identity = resolve_identity(project)
             proposal = {
                 "trigger": "When reviewing repository changes.",
+                "action": "Verify through the real entrypoint.",
                 "skip_boundary": "Skip for prose-only work.",
                 "scope": "project",
                 "why": "Avoid repeat regressions.",
-                "evidence": "The user selected both cards.",
+                "evidence": "Explicit user request.",
                 "instruction_target": "project_agents",
             }
-            target_before_sha256 = hashlib.sha256(b"").hexdigest()
-            items = []
-            for index, action in enumerate(
-                (
-                    "Apply first selected behavior.",
-                    "Apply second selected behavior.",
-                ),
-                start=1,
-            ):
-                parsed = RuleProposal.from_payload(
-                    {**proposal, "action": action}
-                )
-                card_id = f"card-{index:04d}"
-                claim = hashlib.sha256(
-                    f"claim-{index}".encode("utf-8")
-                ).hexdigest()
-                items.append(
-                    {
-                        "card_id": card_id,
-                        "project_claim_hash": claim,
-                        "proposal": parsed.to_dict(),
-                        "supersedes": [],
-                        "selection_token": review_selection_token(
-                            card_id=card_id,
-                            project_claim_hash=claim,
-                            proposal=parsed,
-                            supersedes=(),
-                            instruction_target="project_agents",
-                            target_before_sha256=target_before_sha256,
-                        ),
-                    }
-                )
-            parsed_bundle = RuleBundle.from_payload(
-                {
-                    "contract_version": "rule_revision_bundle_v2",
-                    "target_before_sha256": target_before_sha256,
-                    "items": items,
-                }
-            )
-            bundle = parsed_bundle.to_dict()
-            with CoreDatabase(
-                store,
-                create=True,
-                now="2026-07-24T00:00:00+00:00",
-            ) as db:
+            with CoreDatabase(store, create=True, now="2026-07-24T00:00:00+00:00") as db:
                 event = RuntimeLedger(db).capture_prompt(
-                    identity=identity,
-                    source_session="session",
-                    prompt=(parsed_bundle.confirmation_text.replace("@", "\\@")
-                            if markdown_escaped else parsed_bundle.confirmation_text),
-                    metadata={},
+                    identity=identity, source_session="session", prompt="remember", metadata={}
                 )
-            output = io.StringIO()
-            with (
-                patch.dict(os.environ, {"CODEX_HOME": str(codex)}),
-                redirect_stdout(output),
-            ):
-                code = cli.main(
-                    [
-                        "--store",
-                        str(store),
-                        "--cwd",
-                        str(project),
-                        "rule",
-                        "deploy-bundle",
-                        "--from-json",
-                        json.dumps(bundle),
-                        "--approval-ref",
-                        f"user_prompt:{event.event_id}",
-                    ]
-                )
-            payload = json.loads(output.getvalue())
-            self.assertEqual(code, 0)
-            self.assertEqual(payload["operation"], "rule.deploy_bundle")
-            self.assertEqual(payload["data"]["action"], "bundle_deployed")
-            self.assertEqual(len(payload["data"]["items"]), 2)
-            deployed = (project / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("Apply first selected behavior.", deployed)
-            self.assertIn("Apply second selected behavior.", deployed)
+            plan_out = io.StringIO()
+            with patch.dict(os.environ, {"CODEX_HOME": str(codex)}), redirect_stdout(plan_out):
+                code = cli.main(["--store", str(store), "--cwd", str(project), "rule", "plan", "--from-json", json.dumps(proposal)])
+            self.assertEqual(0, code)
+            plan_payload = json.loads(plan_out.getvalue())
+            self.assertEqual("rule.plan", plan_payload["operation"])
+            self.assertIn("+- Do: Verify through the real entrypoint.", plan_payload["data"]["diff"])
+            self.assertIn("/ 8,192 B", plan_payload["data"]["budget_bar"])
+
+            apply_out = io.StringIO()
+            with patch.dict(os.environ, {"CODEX_HOME": str(codex)}), redirect_stdout(apply_out):
+                code = cli.main([
+                    "--store", str(store), "--cwd", str(project), "rule", "apply",
+                    "--from-json", json.dumps(proposal), "--approval-ref", f"user_prompt:{event.event_id}",
+                ])
+            self.assertEqual(0, code)
+            payload = json.loads(apply_out.getvalue())
+            self.assertEqual("rule.apply", payload["operation"])
+            self.assertEqual("deployed", payload["data"]["action"])
+            self.assertIn("+- Do: Verify through the real entrypoint.", payload["data"]["diff"])
+            self.assertIn("Verify through the real entrypoint.", (project / "AGENTS.md").read_text(encoding="utf-8"))
 
     def test_zipapp_is_deterministic_and_self_tests(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -799,70 +735,28 @@ class CliAndPackageTests(unittest.TestCase):
             self.assertTrue(plan["materialize"])
             self.assertEqual(str(new_source), plan["source_root"])
 
-    def test_generated_skill_only_uses_core_v1_commands(self) -> None:
+    def test_generated_skill_only_uses_v2_commands_and_stays_concise(self) -> None:
         skill = build_skill_files()["SKILL.md"].replace(CLI_COMMAND + " ", "agent-memory ")
-        self.assertIn("agent-memory rule deploy", skill)
-        self.assertIn("agent-memory rule deploy-bundle", skill)
-        self.assertIn("agent-memory rule preview --target-file", skill)
-        self.assertIn("agent-memory rule preview-bundle --target-file", skill)
-        self.assertIn("capacity.rules", skill)
-        self.assertIn("capacity.managed_block", skill)
-        self.assertIn("agent-memory rule list --target", skill)
-        self.assertIn("The bundle succeeds completely or changes no Owner bytes", skill)
-        self.assertIn("every `@` escaped once as Markdown `\\@`", skill)
-        self.assertIn("Preserve the original user event", skill)
-        self.assertIn("agent-memory proposal confirm", skill)
-        self.assertIn("already_covered", skill)
-        self.assertIn("consolidate", skill)
-        self.assertIn("[--supersedes <rule-id>]...", skill)
+        self.assertIn("agent-memory rule list", skill)
+        self.assertIn("agent-memory rule plan", skill)
+        self.assertIn("agent-memory rule apply", skill)
+        self.assertIn("agent-memory rule revoke", skill)
+        self.assertIn("Unified Diff", skill)
+        self.assertIn("8,192 B", skill)
+        self.assertNotIn("deploy-bundle", skill)
+        self.assertNotIn("proposal create", skill)
+        self.assertNotIn("selection_token", skill)
+        self.assertNotIn("AMBIENT_V4", skill)
         self.assertNotIn("agent-memory remember", skill)
         self.assertNotIn("agent-memory suggestion", skill)
 
-    def test_ambient_capability_requires_a_terminal_artifact_within_budget(self) -> None:
-        capability = build_ambient_capability("evt_" + "a" * 32)
-        self.assertLessEqual(
-            len(capability.encode("utf-8")),
-            MAX_AMBIENT_CAPABILITY_BYTES,
-        )
-        self.assertIn("final reply must end with one real", capability)
-        self.assertIn("future-tense promises do not count", capability)
-
-    def test_generated_skill_enforces_conditional_visible_terminal_outcomes(self) -> None:
-        skill = build_skill_files()["SKILL.md"].replace(CLI_COMMAND + " ", "agent-memory ")
-        self.assertIn("## Task boundary and visibility", skill)
-        self.assertIn("## Terminal outcomes", skill)
-        self.assertIn("Commentary, capability delivery", skill)
-        self.assertIn("do not silently exit after `rule list`", skill)
-        self.assertIn(
-            "本次核查未发现需要沉淀的新规则，未创建建议，现有规则未变更。",
-            skill,
-        )
-        self.assertIn(
-            "该要求已被当前规则覆盖，未创建建议，现有规则未变更。",
-            skill,
-        )
-        self.assertIn(
-            "该内容更适合留在{正式 owner}，未新增长期行为规则，现有规则未变更。",
-            skill,
-        )
-        self.assertIn(
-            "未保存：{已证明事实}，现有规则未变更。",
-            skill,
-        )
-        self.assertNotIn("记忆检查：", skill)
-        self.assertLess(
-            skill.index("agent-memory proposal create"),
-            skill.index("**记忆建议**"),
-        )
-        self.assertIn("do not ask twice", skill)
-        self.assertIn("Never substitute optional Memories", skill)
-        self.assertIn("map every old obligation, trigger and exception", skill)
-        self.assertIn("必需的行为入口尚未部署", skill)
-        self.assertIn("A link without a mandatory trigger is insufficient", skill)
-        self.assertNotIn(
-            "For explicit remember, say it is already covered; otherwise remain silent",
-            skill,
-        )
+    def test_ingress_anchor_is_pure_opaque_ref_within_48_bytes(self) -> None:
+        anchor = build_ambient_capability("evt_0123456789ab")
+        self.assertEqual("approval_ref=user_prompt:evt_0123456789ab", anchor)
+        self.assertLessEqual(len(anchor.encode("utf-8")), MAX_AMBIENT_CAPABILITY_BYTES)
+        self.assertLessEqual(MAX_AMBIENT_CAPABILITY_BYTES, 48)
+        self.assertNotIn("AMBIENT_V4", anchor)
+        self.assertNotIn("Finish the current task", anchor)
 
     def test_default_skill_root_uses_codex_home_and_daily_bundle_excludes_cutover_and_sync(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1108,7 +1002,7 @@ class CliAndPackageTests(unittest.TestCase):
                 self.assertIn("hook_interpreter_missing", codes)
                 missing_err = next(e for e in report["errors"] if e["code"] == "hook_interpreter_missing")
                 self.assertEqual(missing_python, missing_err["interpreter"])
-                self.assertIn("reconcile", missing_err["remediation"].lower())
+                self.assertIn("setup --apply", missing_err["remediation"].lower())
 
                 # Unrelated hook entry mentioning "runtime-hook" before Sidecar's hook must never be selected or executed,
                 # and a tampered Sidecar hook pointing to an existing binary must never be executed when identity mismatches.

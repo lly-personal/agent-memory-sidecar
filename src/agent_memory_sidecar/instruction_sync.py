@@ -541,9 +541,17 @@ def _apply(state: Path, snapshot_root: Path, stage: Path, data: bytes,
         raise CoreError("instruction_sync_cleanup_required", "Deployment committed; recovery journal cleanup remains", operation_committed=True) from exc
 
 
-def unenroll_claude(*, claude_home: Path | None = None, state_dir: Path | None = None,
-                   apply: bool = False, plan_hash: str | None = None) -> dict[str, Any]:
-    """Remove only an exact managed Claude projection before an older-runtime downgrade."""
+def _unenroll_host(
+    *,
+    host: str,
+    host_home: Path | None = None,
+    state_dir: Path | None = None,
+    apply: bool = False,
+    plan_hash: str | None = None,
+) -> dict[str, Any]:
+    """Remove only an exact managed Claude or Antigravity projection before downgrade."""
+    label = "Antigravity" if host == "antigravity" else host.capitalize()
+    relpaths = _host_relpaths(host)
     state = logical_absolute(state_dir or Path.home() / ".agents" / "agent-memory")
     assert_physical_directory(state, allow_missing=True)
     journal, config_path = state / "instruction-sync-recovery.json", state / "instruction-sync.json"
@@ -554,36 +562,59 @@ def unenroll_claude(*, claude_home: Path | None = None, state_dir: Path | None =
     targets = saved.get("targets", {})
     if not isinstance(targets, dict) or set(targets) - set(HOST_ENV):
         raise CoreError("instruction_sync_state_invalid", "Unknown host binding")
-    if "claude" not in targets:
-        raise CoreError("instruction_host_not_enrolled", "Claude is not enrolled; no files were removed")
-    home = logical_absolute(targets["claude"])
+    if host not in targets:
+        raise CoreError("instruction_host_not_enrolled", f"{label} is not enrolled; no files were removed")
+    home = logical_absolute(targets[host])
     _distinct_hosts({name: logical_absolute(path) for name, path in targets.items()})
-    for observed in (claude_home, os.environ.get(HOST_ENV["claude"])):
+    for observed in (host_home, os.environ.get(HOST_ENV[host])):
         if observed and logical_absolute(observed) != home:
-            raise CoreError("instruction_target_rebind_required", "Claude directory differs from the saved enrollment", host="claude")
+            raise CoreError("instruction_target_rebind_required", f"{label} directory differs from the saved enrollment", host=host)
     assert_physical_directory(home)
-    target = home / HOST_FILE["claude"]
-    before, binding = _bytes(target), _binding(home)
-    if (binding is None or not saved.get("source_root")
-            or logical_absolute(binding["source_root"]) != logical_absolute(saved["source_root"])
-            or binding["source_file_sha256"] != binding["target_file_sha256"]):
-        raise CoreError("instruction_binding_unavailable", "Claude enrollment and source binding do not match")
-    if before is None or _hash(before) != binding["target_file_sha256"]:
-        raise CoreError("global_instruction_drift", "Claude instructions differ from their bound deployment; nothing was removed", host="claude")
+    before_files = _read_host_files(home, host)
+    before_hash = _host_state_hash(host, before_files)
+    binding = _binding(home)
+    if (
+        binding is None
+        or not saved.get("source_root")
+        or logical_absolute(binding["source_root"]) != logical_absolute(saved["source_root"])
+        or (host == "claude" and binding["source_file_sha256"] != binding["target_file_sha256"])
+    ):
+        raise CoreError("instruction_binding_unavailable", f"{label} enrollment and source binding do not match")
+    if any(raw is None for raw in before_files.values()) or before_hash != binding["target_file_sha256"]:
+        raise CoreError("global_instruction_drift", f"{label} instructions differ from their bound deployment; nothing was removed", host=host)
     store_stat = _store(home).stat()
-    target_stat = target.lstat()
-    config_after = _json({**saved, "targets": {name: path for name, path in targets.items() if name != "claude"}})
-    plan = {"contract_version": "global_instruction_unenroll_v1", "host": "claude", "home": str(home),
-            "config_before_sha256": _hash(config_before), "before_sha256": _hash(before), "binding": binding,
-            "store_identity": [store_stat.st_dev, store_stat.st_ino],
-            "target_identity": [target_stat.st_dev, target_stat.st_ino]}
+    target_paths = {rel: home / rel for rel in relpaths}
+    target_stats = {rel: path.lstat() for rel, path in target_paths.items()}
+    config_after = _json({**saved, "targets": {name: path for name, path in targets.items() if name != host}})
+    identity_field = (
+        {"target_identity": [target_stats[relpaths[0]].st_dev, target_stats[relpaths[0]].st_ino]}
+        if host == "claude"
+        else {"target_identities": {rel: [st.st_dev, st.st_ino] for rel, st in sorted(target_stats.items())}}
+    )
+    plan = {
+        "contract_version": "global_instruction_unenroll_v1",
+        "host": host,
+        "home": str(home),
+        "config_before_sha256": _hash(config_before),
+        "before_sha256": before_hash,
+        "binding": binding,
+        "store_identity": [store_stat.st_dev, store_stat.st_ino],
+        **identity_field,
+    }
     computed_hash = _hash(_json(plan))
-    receipt = {"contract_version": plan["contract_version"], "host": "claude", "plan_hash": computed_hash,
-               "remaining_hosts": sorted(set(targets) - {"claude"}), "applied": False, "adoption": "unverified"}
+    receipt = {
+        "contract_version": plan["contract_version"],
+        "host": host,
+        "plan_hash": computed_hash,
+        "remaining_hosts": sorted(set(targets) - {host}),
+        "applied": False,
+        "adoption": "unverified",
+    }
     if not apply:
         return {**receipt, "status": "planned"}
     if not plan_hash or plan_hash != computed_hash:
         raise CoreError("instruction_sync_stale_plan", "Exit preview changed; inspect a fresh plan before applying")
+
     def relative(fd: int | None, path: Path) -> str:
         return path.name if fd is not None else str(path)
 
@@ -593,14 +624,23 @@ def unenroll_claude(*, claude_home: Path | None = None, state_dir: Path | None =
         except FileNotFoundError:
             return None
 
-    with InstructionRepository().lock_paths([config_path, journal, target]):
-        if (_bytes(journal) is not None or _bytes(config_path) != config_before
-                or _bytes(target) != before or _binding(home) != binding
-                or not os.path.samestat(store_stat, _store(home).stat())):
-            raise CoreError("instruction_sync_stale_plan", "Claude enrollment changed while waiting for the lock")
+    with InstructionRepository().lock_paths([config_path, journal, *target_paths.values()]):
+        if (
+            _bytes(journal) is not None
+            or _bytes(config_path) != config_before
+            or _read_host_files(home, host) != before_files
+            or _binding(home) != binding
+            or not os.path.samestat(store_stat, _store(home).stat())
+        ):
+            raise CoreError("instruction_sync_stale_plan", f"{label} enrollment changed while waiting for the lock")
         prepare_store_parent(journal)
         secure_store_location(journal, allow_missing=True)
-        with hold_physical_directory(home) as home_fd, hold_physical_directory(state) as state_fd, CoreDatabase(_store(home)) as db:
+        with ExitStack() as outer:
+            home_fd = outer.enter_context(hold_physical_directory(home))
+            src_fd = outer.enter_context(hold_physical_directory(home / "config" / "rules")) if host == "antigravity" else home_fd
+            state_fd = outer.enter_context(hold_physical_directory(state))
+            db = outer.enter_context(CoreDatabase(_store(home)))
+
             def selected_state_exists() -> bool:
                 try:
                     return state_fd is None or os.path.samestat(os.fstat(state_fd), state.stat())
@@ -608,59 +648,99 @@ def unenroll_claude(*, claude_home: Path | None = None, state_dir: Path | None =
                     return False
 
             if not os.path.samestat(store_stat, _store(home).stat()) or _connection_binding(db) != binding:
-                raise CoreError("instruction_sync_stale_plan", "Claude Store changed while opening")
+                raise CoreError("instruction_sync_stale_plan", f"{label} Store changed while opening")
             if _bytes(config_path, directory_fd=state_fd) != config_before or _bytes(journal, directory_fd=state_fd) is not None:
                 raise CoreError("instruction_sync_stale_plan", "State changed while opening")
             stage = home / (".agent-memory-exit-" + uuid.uuid4().hex)
             os.mkdir(relative(home_fd, stage), mode=0o700, dir_fd=home_fd)
-            captured = stage / "instruction"
+            captured = {
+                rel: (stage / "instruction" if host == "claude" else stage / f"rule-{idx}.md")
+                for idx, rel in enumerate(relpaths)
+            }
             capture_pending = stage_cleanup_started = False
             try:
-                secure_store_location(captured, allow_missing=True)
+                for dst in captured.values():
+                    secure_store_location(dst, allow_missing=True)
                 with ExitStack() as handles:
                     if home_fd is not None:
                         stage_fd = os.open(stage.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
                         handles.callback(os.close, stage_fd)
                     else:
                         stage_fd = handles.enter_context(hold_physical_directory(stage))
-                    recovery = {"contract_version": plan["contract_version"], "targets": {"claude": {
-                        "home": str(home), "before": base64.b64encode(before).decode(), "binding": binding,
-                        "store_existed": True, "capture_directory": str(stage)}},
-                        "config_before": base64.b64encode(config_before).decode(), "after_sha256": None}
+                    recovery = {
+                        "contract_version": plan["contract_version"],
+                        "targets": {
+                            host: {
+                                "home": str(home),
+                                "before": _encode_recovery_before(host, before_files),
+                                "binding": binding,
+                                "store_existed": True,
+                                "capture_directory": str(stage),
+                            }
+                        },
+                        "config_before": base64.b64encode(config_before).decode(),
+                        "after_sha256": None,
+                    }
                     atomic_write(journal, _json(recovery), directory_fd=state_fd)
-                    verified = binding_started = config_started = False
+                    verified: dict[str, bool] = {}
+                    moved: list[str] = []
+                    binding_started = config_started = False
 
-                    def approved_capture() -> bool:
-                        value = entry(stage_fd, captured)
-                        if (value is None or not stat.S_ISREG(value.st_mode) or value.st_nlink != 1
-                                or not os.path.samestat(target_stat, value)):
+                    def approved_capture(rel: str) -> bool:
+                        dst = captured[rel]
+                        value = entry(stage_fd, dst)
+                        expected_bytes = before_files[rel]
+                        assert expected_bytes is not None
+                        if (
+                            value is None
+                            or not stat.S_ISREG(value.st_mode)
+                            or value.st_nlink != 1
+                            or not os.path.samestat(target_stats[rel], value)
+                        ):
                             return False
-                        descriptor = os.open(relative(stage_fd, captured), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=stage_fd)
+                        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+                        descriptor = os.open(relative(stage_fd, dst), flags, dir_fd=stage_fd)
                         with os.fdopen(descriptor, "rb") as stream:
-                            return os.path.samestat(target_stat, os.fstat(stream.fileno())) and stream.read(len(before) + 1) == before
+                            return (
+                                os.path.samestat(target_stats[rel], os.fstat(stream.fileno()))
+                                and stream.read(len(expected_bytes) + 1) == expected_bytes
+                            )
 
                     try:
-                        os.replace(relative(home_fd, target), relative(stage_fd, captured),
-                                   src_dir_fd=home_fd, dst_dir_fd=stage_fd)
-                        capture_pending = True
-                        verified = approved_capture()
-                        if not verified:
-                            raise CoreError("instruction_sync_recovery_required", "A changed instruction was captured and retained", capture_directory=str(stage))
+                        for rel in relpaths:
+                            os.replace(
+                                relative(src_fd, target_paths[rel]),
+                                relative(stage_fd, captured[rel]),
+                                src_dir_fd=src_fd,
+                                dst_dir_fd=stage_fd,
+                            )
+                            moved.append(rel)
+                            capture_pending = True
+                            verified[rel] = approved_capture(rel)
+                            if not verified[rel]:
+                                raise CoreError("instruction_sync_recovery_required", "A changed instruction was captured and retained", capture_directory=str(stage))
                         if not os.path.samestat(store_stat, _store(home).stat()):
-                            raise CoreError("instruction_sync_stale_plan", "Claude binding changed before removal")
-                        _replace_exit_binding(db, binding, None)
+                            raise CoreError("instruction_sync_stale_plan", f"{label} binding changed before removal")
+                        if host == "claude":
+                            _replace_exit_binding(db, binding, None)
+                        else:
+                            _replace_exit_binding(db, binding, None, host=host)
                         binding_started = True
                         if _bytes(config_path, directory_fd=state_fd) != config_before:
                             raise CoreError("instruction_sync_stale_plan", "Enrollment changed before removal")
                         config_started = True
                         atomic_write(config_path, config_after, directory_fd=state_fd)
-                        if (entry(home_fd, target) is not None or _connection_binding(db) is not None or _bytes(config_path, directory_fd=state_fd) != config_after
-                                or not os.path.samestat(store_stat, _store(home).stat())):
-                            raise CoreError("instruction_sync_readback_failed", "Claude exit readback differs")
+                        if (
+                            any(entry(src_fd, p) is not None for p in target_paths.values())
+                            or _connection_binding(db) is not None
+                            or _bytes(config_path, directory_fd=state_fd) != config_after
+                            or not os.path.samestat(store_stat, _store(home).stat())
+                        ):
+                            raise CoreError("instruction_sync_readback_failed", f"{label} exit readback differs")
                         if not selected_state_exists():
                             raise CoreError("instruction_sync_stale_plan", "Selected state directory moved; recovery retained")
                     except BaseException as failure:
-                        errors = []
+                        errors: list[str] = []
                         try:
                             current = _bytes(config_path, directory_fd=state_fd)
                             if config_started and current == config_after:
@@ -671,31 +751,39 @@ def unenroll_claude(*, claude_home: Path | None = None, state_dir: Path | None =
                             errors.append("source_binding")
                         try:
                             if not os.path.samestat(store_stat, _store(home).stat()):
-                                raise CoreError("instruction_binding_unavailable", "Claude Store was replaced")
+                                raise CoreError("instruction_binding_unavailable", f"{label} Store was replaced")
                             current_binding = _connection_binding(db)
                             if binding_started and current_binding is None:
-                                _replace_exit_binding(db, None, binding)
+                                if host == "claude":
+                                    _replace_exit_binding(db, None, binding)
+                                else:
+                                    _replace_exit_binding(db, None, binding, host=host)
                             elif current_binding != binding:
-                                errors.append("claude_binding")
+                                errors.append(f"{host}_binding")
                         except Exception:
-                            errors.append("claude_binding")
-                        try:
-                            moved = entry(stage_fd, captured)
-                            if moved is not None:
-                                if not verified or not approved_capture():
-                                    raise CoreError("instruction_sync_recovery_required", "Changed capture retained")
-                                # A hard link restores without overwriting a recreated user file.
-                                os.link(relative(stage_fd, captured), relative(home_fd, target),
-                                        src_dir_fd=stage_fd, dst_dir_fd=home_fd, follow_symlinks=False)
-                                os.unlink(relative(stage_fd, captured), dir_fd=stage_fd)
-                                capture_pending = False
-                            elif entry(home_fd, target) is None:
-                                errors.append("claude_file")
-                        except Exception:
-                            errors.append("claude_file")
+                            errors.append(f"{host}_binding")
+                        for rel in reversed(relpaths):
+                            err_key = "claude_file" if host == "claude" else rel
+                            try:
+                                cap = entry(stage_fd, captured[rel])
+                                if cap is not None:
+                                    if not verified.get(rel) or not approved_capture(rel):
+                                        raise CoreError("instruction_sync_recovery_required", "Changed capture retained")
+                                    os.link(
+                                        relative(stage_fd, captured[rel]),
+                                        relative(src_fd, target_paths[rel]),
+                                        src_dir_fd=stage_fd,
+                                        dst_dir_fd=src_fd,
+                                        follow_symlinks=False,
+                                    )
+                                    os.unlink(relative(stage_fd, captured[rel]), dir_fd=stage_fd)
+                                elif entry(src_fd, target_paths[rel]) is None:
+                                    errors.append(err_key)
+                            except Exception:
+                                errors.append(err_key)
+                        capture_pending = any(entry(stage_fd, dst) is not None for dst in captured.values())
                         if errors:
-                            raise CoreError("instruction_sync_recovery_required", "Exit recovery material retained", hosts=errors,
-                                            capture_directory=str(stage)) from failure
+                            raise CoreError("instruction_sync_recovery_required", "Exit recovery material retained", hosts=errors, capture_directory=str(stage)) from failure
                         if not selected_state_exists():
                             raise CoreError("instruction_sync_recovery_required", "Selected state directory moved; inspect retained journal") from failure
                         try:
@@ -703,247 +791,49 @@ def unenroll_claude(*, claude_home: Path | None = None, state_dir: Path | None =
                         except OSError as exc:
                             raise CoreError("instruction_sync_recovery_required", "Exit rolled back; journal cleanup remains", operation_committed=False) from exc
                         raise
-                    # Enrollment removal is committed. Capture or journal cleanup cannot roll it back.
                     try:
-                        if not approved_capture():
-                            raise OSError("instruction capture changed after commit")
-                        os.unlink(relative(stage_fd, captured), dir_fd=stage_fd)
+                        for rel in relpaths:
+                            if not approved_capture(rel):
+                                raise OSError("instruction capture changed after commit")
+                            os.unlink(relative(stage_fd, captured[rel]), dir_fd=stage_fd)
                         capture_pending = False
                     except OSError as exc:
-                        raise CoreError("instruction_sync_cleanup_required", "Claude exit committed; capture retained", operation_committed=True,
-                                        capture_directory=str(stage)) from exc
+                        raise CoreError("instruction_sync_cleanup_required", f"{label} exit committed; capture retained", operation_committed=True, capture_directory=str(stage)) from exc
                 stage_cleanup_started = True
                 os.rmdir(relative(home_fd, stage), dir_fd=home_fd)
             except BaseException as failure:
-                # Only an empty, owned stage may be reclaimed after a failed operation.
                 if not capture_pending and not stage_cleanup_started:
                     try:
                         os.rmdir(relative(home_fd, stage), dir_fd=home_fd)
                     except OSError as exc:
                         raise CoreError("instruction_sync_recovery_required", "Owned stage cleanup remains", capture_directory=str(stage)) from exc
                 if _bytes(config_path, directory_fd=state_fd) == config_after and _connection_binding(db) is None and not isinstance(failure, CoreError):
-                    raise CoreError("instruction_sync_cleanup_required", "Claude exit committed; stage cleanup remains", operation_committed=True,
-                                    capture_directory=str(stage)) from failure
+                    raise CoreError("instruction_sync_cleanup_required", f"{label} exit committed; stage cleanup remains", operation_committed=True, capture_directory=str(stage)) from failure
                 raise
             try:
                 os.unlink(relative(state_fd, journal), dir_fd=state_fd)
             except OSError as exc:
-                raise CoreError("instruction_sync_cleanup_required", "Claude exit committed; journal cleanup remains", operation_committed=True) from exc
+                raise CoreError("instruction_sync_cleanup_required", f"{label} exit committed; journal cleanup remains", operation_committed=True) from exc
     return {**receipt, "status": "unenrolled", "applied": True}
 
 
+def unenroll_claude(
+    *,
+    claude_home: Path | None = None,
+    state_dir: Path | None = None,
+    apply: bool = False,
+    plan_hash: str | None = None,
+) -> dict[str, Any]:
+    """Remove only an exact managed Claude projection before an older-runtime downgrade."""
+    return _unenroll_host(host="claude", host_home=claude_home, state_dir=state_dir, apply=apply, plan_hash=plan_hash)
 
-def unenroll_antigravity(*, antigravity_home: Path | None = None, state_dir: Path | None = None,
-                         apply: bool = False, plan_hash: str | None = None) -> dict[str, Any]:
+
+def unenroll_antigravity(
+    *,
+    antigravity_home: Path | None = None,
+    state_dir: Path | None = None,
+    apply: bool = False,
+    plan_hash: str | None = None,
+) -> dict[str, Any]:
     """Remove only an exact managed Antigravity 2-file rule projection."""
-    state = logical_absolute(state_dir or Path.home() / ".agents" / "agent-memory")
-    assert_physical_directory(state, allow_missing=True)
-    journal, config_path = state / "instruction-sync-recovery.json", state / "instruction-sync.json"
-    if _bytes(journal) is not None:
-        raise CoreError("instruction_sync_recovery_required", "An interrupted transaction requires reviewed recovery")
-    config_before = _bytes(config_path)
-    saved = _record(config_path) or {}
-    targets = saved.get("targets", {})
-    if not isinstance(targets, dict) or set(targets) - set(HOST_ENV):
-        raise CoreError("instruction_sync_state_invalid", "Unknown host binding")
-    if "antigravity" not in targets:
-        raise CoreError("instruction_host_not_enrolled", "Antigravity is not enrolled; no files were removed")
-    home = logical_absolute(targets["antigravity"])
-    _distinct_hosts({name: logical_absolute(path) for name, path in targets.items()})
-    for observed in (antigravity_home, os.environ.get(HOST_ENV["antigravity"])):
-        if observed and logical_absolute(observed) != home:
-            raise CoreError("instruction_target_rebind_required", "Antigravity directory differs from the saved enrollment", host="antigravity")
-    assert_physical_directory(home)
-    before_files = _read_host_files(home, "antigravity")
-    before_hash = _host_state_hash("antigravity", before_files)
-    binding = _binding(home)
-    if (binding is None or not saved.get("source_root")
-            or logical_absolute(binding["source_root"]) != logical_absolute(saved["source_root"])):
-        raise CoreError("instruction_binding_unavailable", "Antigravity enrollment and source binding do not match")
-    if any(raw is None for raw in before_files.values()) or before_hash != binding["target_file_sha256"]:
-        raise CoreError("global_instruction_drift", "Antigravity instructions differ from their bound deployment; nothing was removed", host="antigravity")
-    store_stat = _store(home).stat()
-    target_paths = {rel: home / rel for rel in ANTIGRAVITY_FILES}
-    target_stats = {rel: path.lstat() for rel, path in target_paths.items()}
-    config_after = _json({**saved, "targets": {name: path for name, path in targets.items() if name != "antigravity"}})
-    plan = {
-        "contract_version": "global_instruction_unenroll_v1",
-        "host": "antigravity",
-        "home": str(home),
-        "config_before_sha256": _hash(config_before),
-        "before_sha256": before_hash,
-        "binding": binding,
-        "store_identity": [store_stat.st_dev, store_stat.st_ino],
-        "target_identities": {rel: [st.st_dev, st.st_ino] for rel, st in sorted(target_stats.items())},
-    }
-    computed_hash = _hash(_json(plan))
-    receipt = {
-        "contract_version": plan["contract_version"],
-        "host": "antigravity",
-        "plan_hash": computed_hash,
-        "remaining_hosts": sorted(set(targets) - {"antigravity"}),
-        "applied": False,
-        "adoption": "unverified",
-    }
-    if not apply:
-        return {**receipt, "status": "planned"}
-    if not plan_hash or plan_hash != computed_hash:
-        raise CoreError("instruction_sync_stale_plan", "Exit preview changed; inspect a fresh plan before applying")
-
-    rules_dir = home / "config" / "rules"
-    with InstructionRepository().lock_paths([config_path, journal, *target_paths.values()]):
-        if (_bytes(journal) is not None or _bytes(config_path) != config_before
-                or _read_host_files(home, "antigravity") != before_files or _binding(home) != binding
-                or not os.path.samestat(store_stat, _store(home).stat())):
-            raise CoreError("instruction_sync_stale_plan", "Antigravity enrollment changed while waiting for the lock")
-        prepare_store_parent(journal)
-        secure_store_location(journal, allow_missing=True)
-        with (
-            hold_physical_directory(home) as home_fd,
-            hold_physical_directory(rules_dir) as rules_fd,
-            hold_physical_directory(state) as state_fd,
-            CoreDatabase(_store(home)) as db,
-        ):
-            def relative(directory_fd: int | None, target: Path) -> str | Path:
-                return target.name if directory_fd is not None else target
-
-            def selected_state_exists() -> bool:
-                try:
-                    return state_fd is None or os.path.samestat(os.fstat(state_fd), state.stat())
-                except OSError:
-                    return False
-
-            if not os.path.samestat(store_stat, _store(home).stat()) or _connection_binding(db) != binding:
-                raise CoreError("instruction_sync_stale_plan", "Antigravity Store changed while opening")
-            if _bytes(config_path, directory_fd=state_fd) != config_before or _bytes(journal, directory_fd=state_fd) is not None:
-                raise CoreError("instruction_sync_stale_plan", "State changed while opening")
-            stage = home / (".agent-memory-exit-" + uuid.uuid4().hex)
-            os.mkdir(relative(home_fd, stage), mode=0o700, dir_fd=home_fd)
-            captured = {rel: stage / f"rule-{idx}.md" for idx, rel in enumerate(ANTIGRAVITY_FILES)}
-            recovery = {
-                "contract_version": plan["contract_version"],
-                "targets": {
-                    "antigravity": {
-                        "home": str(home),
-                        "before": _encode_recovery_before("antigravity", before_files),
-                        "binding": binding,
-                        "store_existed": True,
-                        "capture_directory": str(stage),
-                    }
-                },
-                "config_before": base64.b64encode(config_before).decode(),
-                "after_sha256": None,
-            }
-            with hold_physical_directory(stage) as stage_fd:
-                def approved_capture(rel: str) -> bool:
-                    dst_path = captured[rel]
-                    try:
-                        st = os.lstat(relative(stage_fd, dst_path), dir_fd=stage_fd)
-                    except FileNotFoundError:
-                        return False
-                    if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
-                            or not os.path.samestat(target_stats[rel], st)):
-                        return False
-                    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-                    descriptor = os.open(relative(stage_fd, dst_path), flags, dir_fd=stage_fd)
-                    with os.fdopen(descriptor, "rb") as stream:
-                        opened = os.fstat(stream.fileno())
-                        return (
-                            os.path.samestat(target_stats[rel], opened)
-                            and stream.read(len(before_files[rel]) + 1) == before_files[rel]
-                        )
-
-                atomic_write(journal, _json(recovery), directory_fd=state_fd)
-                moved: list[str] = []
-                binding_started = config_started = False
-                try:
-                    for rel in ANTIGRAVITY_FILES:
-                        src_path = target_paths[rel]
-                        dst_path = captured[rel]
-                        secure_store_location(dst_path, allow_missing=True)
-                        os.replace(relative(rules_fd, src_path), relative(stage_fd, dst_path),
-                                   src_dir_fd=rules_fd, dst_dir_fd=stage_fd)
-                        moved.append(rel)
-                        if not approved_capture(rel):
-                            raise CoreError("instruction_sync_recovery_required", "A changed instruction was captured and retained", capture_directory=str(stage))
-                    if not os.path.samestat(store_stat, _store(home).stat()):
-                        raise CoreError("instruction_sync_stale_plan", "Antigravity binding changed before removal")
-                    _replace_exit_binding(db, binding, None, host="antigravity")
-                    binding_started = True
-                    if _bytes(config_path, directory_fd=state_fd) != config_before:
-                        raise CoreError("instruction_sync_stale_plan", "Enrollment changed before removal")
-                    config_started = True
-                    atomic_write(config_path, config_after, directory_fd=state_fd)
-                    if (any(_bytes(p, directory_fd=rules_fd) is not None for p in target_paths.values())
-                            or _connection_binding(db) is not None
-                            or _bytes(config_path, directory_fd=state_fd) != config_after
-                            or not os.path.samestat(store_stat, _store(home).stat())):
-                        raise CoreError("instruction_sync_readback_failed", "Antigravity exit readback differs")
-                    if not selected_state_exists():
-                        raise CoreError("instruction_sync_stale_plan", "Selected state directory moved; recovery retained")
-                except BaseException as failure:
-                    errors = []
-                    try:
-                        current_cfg = _bytes(config_path, directory_fd=state_fd)
-                        if config_started and current_cfg == config_after:
-                            atomic_write(config_path, config_before, directory_fd=state_fd)
-                        elif current_cfg != config_before:
-                            errors.append("source_binding")
-                    except Exception:
-                        errors.append("source_binding")
-                    try:
-                        if not os.path.samestat(store_stat, _store(home).stat()):
-                            raise CoreError("instruction_binding_unavailable", "Antigravity Store was replaced")
-                        current_binding = _connection_binding(db)
-                        if binding_started and current_binding is None:
-                            _replace_exit_binding(db, None, binding, host="antigravity")
-                        elif current_binding != binding:
-                            errors.append("antigravity_binding")
-                    except Exception:
-                        errors.append("antigravity_binding")
-                    for rel in reversed(moved):
-                        try:
-                            dst_path = captured[rel]
-                            src_path = target_paths[rel]
-                            try:
-                                os.lstat(relative(stage_fd, dst_path), dir_fd=stage_fd)
-                                has_captured = True
-                            except FileNotFoundError:
-                                has_captured = False
-                            if has_captured:
-                                if not approved_capture(rel):
-                                    raise CoreError("instruction_sync_recovery_required", "Changed capture retained")
-                                # Non-overwriting restore: preserve any concurrently recreated user file and retain capture.
-                                os.link(relative(stage_fd, dst_path), relative(rules_fd, src_path),
-                                        src_dir_fd=stage_fd, dst_dir_fd=rules_fd)
-                                os.unlink(relative(stage_fd, dst_path), dir_fd=stage_fd)
-                            elif _bytes(src_path, directory_fd=rules_fd) is None:
-                                errors.append(rel)
-                        except Exception:
-                            errors.append(rel)
-                    if errors:
-                        raise CoreError("instruction_sync_recovery_required", "Exit recovery material retained", hosts=errors,
-                                        capture_directory=str(stage)) from failure
-                    if not selected_state_exists():
-                        raise CoreError("instruction_sync_recovery_required", "Selected state directory moved; inspect retained journal") from failure
-                    try:
-                        os.unlink(relative(state_fd, journal), dir_fd=state_fd)
-                    except OSError as exc:
-                        raise CoreError("instruction_sync_recovery_required", "Exit rolled back; journal cleanup remains", operation_committed=False) from exc
-                    raise
-                # Enrollment removal is committed. Re-verify each captured file before unlinking.
-                try:
-                    for rel in ANTIGRAVITY_FILES:
-                        if not approved_capture(rel):
-                            raise OSError("instruction capture changed after commit")
-                        os.unlink(relative(stage_fd, captured[rel]), dir_fd=stage_fd)
-                except OSError as exc:
-                    raise CoreError("instruction_sync_cleanup_required", "Antigravity exit committed; capture retained", operation_committed=True,
-                                    capture_directory=str(stage)) from exc
-            try:
-                os.rmdir(relative(home_fd, stage), dir_fd=home_fd)
-                os.unlink(relative(state_fd, journal), dir_fd=state_fd)
-            except OSError as exc:
-                raise CoreError("instruction_sync_cleanup_required", "Antigravity exit committed; cleanup remains", operation_committed=True,
-                                capture_directory=str(stage)) from exc
-    return {**receipt, "status": "unenrolled", "applied": True}
+    return _unenroll_host(host="antigravity", host_home=antigravity_home, state_dir=state_dir, apply=apply, plan_hash=plan_hash)

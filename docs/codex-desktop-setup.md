@@ -1,129 +1,81 @@
-# Codex Desktop Setup — Agent Memory Core v1
+# Codex Desktop Setup — Agent Memory v2.0
 
-- Status: historical snapshot (superseded for current install versions & four-host commands by [`README.md`](../README.md) and [`COMPATIBILITY.md`](../COMPATIBILITY.md))
+- Status: active reference (see [`README.md`](../README.md) and [`COMPATIBILITY.md`](../COMPATIBILITY.md) for current release versions and four-host boundaries)
 - Owner layer: project_docs
-- Last verified: 2026-08-22 (archived version examples below; use the current release ref in [`README.md`](../README.md))
-- Evidence: [Core v1 contract](../specs/agent-memory-core-v1.md)、[Public distribution v1](../specs/public-distribution-v1.md)、[Workstation Reconcile v2](../specs/workstation-reconcile-v2.md)
+- Last verified: 2026-12-04
+- Evidence: [Core v1 contract](../specs/agent-memory-core-v1.md)、[Public distribution v1](../specs/public-distribution-v1.md)、[ADR 0085](decisions/0085-v2-ablation-and-core-convergence.zh.md)
 
 ## Released consumer path
 
-Codex Desktop users register the tagged public Marketplace and install the plugin:
+Codex Desktop users register the tagged public Marketplace and install the single-source thin Anchor plugin:
 
 ```powershell
-codex plugin marketplace add lly-personal/agent-memory-sidecar --ref v0.6.2
+codex plugin marketplace add lly-personal/agent-memory-sidecar --ref v2.0.0
 codex plugin add agent-memory-sidecar@agent-memory
 ```
 
-Restart Desktop and start one new task, then send `同步并部署本机 Agent Memory`.
-The Anchor resolves the latest stable immutable Release (or an explicitly
-selected version), verifies asset digests, checksums, tag/commit and manifests,
-safely materializes its portable bundle, and runs the commit-bound Bootstrap in
-the same task. Fresh/same-source deployment completes directly. A legacy
-Sidecar or Marketplace source identity replacement displays one path-free plan and asks for one
-confirmation before a fresh-hash atomic apply. If verification was requested, continue the target-host read-only consumer check
-in this task. Native Skill discovery supports automatic updates; refresh only for missing discovery or an explicit host requirement.
-The check cannot prove automatic loading or natural adoption.
-A checkout or Marketplace alone does not authorize source materialization or prove model adoption.
+Restart Desktop and start one new task, then send `同步并部署本机 Agent Memory` (requires Python 3.11+ and an authenticated `gh` CLI).
+The thin Anchor (`plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py`) resolves the latest stable immutable Release (or an explicit `--version`), verifies `isDraft=false`, `isPrerelease=false`, `isImmutable=true`, remote tag->commit resolution, `SHA256SUMS`, `release-manifest.json`, and the manifest-selected wheel SHA-256, then installs Core and runs `setup --apply` + `doctor`. On Pi, Claude Code, or Antigravity (L1-only hosts), pass `--l1-only` so Codex Hooks are never installed.
 
-The installed Agent Memory Skill includes its own Core command entry under `scripts/agent-memory.py`.
-Ordinary tasks run it from their project with an available Python 3.11+ interpreter; no global CLI or
-source environment is required. Doctor checks this installed entry. Installation and instruction sync
-remain with the verified Bootstrap; the daily entry does not expose setup or migration.
+The installed Agent Memory Skill includes its own daily Core command entry under `$CODEX_HOME/skills/agent-memory/scripts/agent-memory.py` (`{rule, doctor}` only, invoked via `python -B -S` with no external `PYTHONPATH` or `site-packages`).
 
-Core-only consumers install the Release wheel and run:
+Core-only consumers can also install a verified Release wheel directly and run:
 
 ```powershell
-python -m pip install .\agent_memory_sidecar-0.5.15-py3-none-any.whl
-agent-memory setup
-agent-memory setup --apply
-agent-memory doctor
+python -m pip install --no-deps --upgrade .\agent_memory_sidecar-2.0.0-py3-none-any.whl
+python -B -m agent_memory_sidecar setup
+python -B -m agent_memory_sidecar setup --apply
+python -B -m agent_memory_sidecar doctor
 ```
 
-Preview performs no writes. Apply builds a deterministic content-addressed
-zipapp, installs the canonical Skill, updates the two Hook entries, binds the
-runtime installation, and verifies exact hashes and Store integrity.
+Preview performs no writes. Apply builds a deterministic content-addressed zipapp, installs the canonical Skill preserving inherited Windows ACLs, updates the two Hook entries (`UserPromptSubmit` and `SessionStart(compact)`), binds the runtime installation, and verifies exact hashes and Store integrity.
 
-The commands above are the public Core profile. They do not require a private
-Owner and do not create a global binding. Project-scope Core, immutable Runtime,
-Store integrity, and Doctor remain available.
-
-If a complete global instruction source is available as a separately selected,
-clean, commit-bound private checkout:
+If a complete global instruction source is available as a separately selected, clean, commit-bound private checkout:
 
 ```powershell
-python -m agent_memory_sidecar setup --apply --global-rules-source <owner-checkout>
+python -B -m agent_memory_sidecar setup --apply --global-rules-source <owner-checkout>
 ```
-
-The source must be a clean checkout with a resolvable commit and a canonical
-`global/AGENTS.md`. Setup preserves complete-file parity between that source and
-the local `~/.codex/AGENTS.md`. SQLite, events, tokens, credentials and Hook
-trust are never copied between devices.
-
-Workstation Bootstrap uses `workstation-reconcile --dry-run` and exact-hash apply as
-the unified Marketplace/Plugin/source/host transaction. Public Core sets
-`canonical_owner` to `null`; a release source must bind the Sidecar ref and
-full commit SHA. On a legacy host, null preserves a clean existing Owner only
-when Core's bound source root and commit match it exactly.
-
-If an existing host has a clean managed Sidecar with a different repository
-identity, normal `sync-sources` intentionally fails closed. The unified flow reads actual Codex JSON and physical component
-identities, renders only safe desired/observed changes, then passes the exact fresh `plan_hash` to apply after one confirmation.
-Apply returns `reload_required`; requested read-only `--verify-consumer` continues in the same task and reports `ready` only for exact installation and project scope. Automatic loading, natural adoption and actual experience remain separate observations.
-Existing global Owner removal is not implicit and requires a separate decision.
 
 ## Contributor path
 
-Contributors clone this public repository, work on a topic branch, and may use
-an editable install only for development:
+Contributors clone this public repository, work on a topic branch, and may use an editable install only for development:
 
 ```powershell
 python -m pip install -e .
-python -m agent_memory_sidecar setup
+python -B -m agent_memory_sidecar setup
 ```
 
-Editable setup is not the released consumer acceptance path. Before a pull
-request, run the full checks in [CONTRIBUTING.md](../CONTRIBUTING.md).
+Editable setup is not the released consumer acceptance path. Before a pull request, run the full checks in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Installed Hooks
 
-- `UserPromptSubmit`: captures a bounded envelope and prompt hash, then
-  transports a fixed capability plus opaque current event ref.
-- `SessionStart` with matcher `^compact$`: read-only retransports the capability
-  for the same current session, scope and prompt event.
+- `UserPromptSubmit`: captures a bounded envelope and prompt hash, then emits only the pure opaque ingress anchor `approval_ref=user_prompt:<event_id>` (`<= 48 B`, zero per-turn discovery prompt prose).
+- `SessionStart` with matcher `^compact$`: read-only re-emits the same opaque anchor for the current session, scope, and prompt event.
 
-Other `SessionStart` sources and `PostCompact` are no-op. Hooks do not inspect
-prompt semantics, persist proposal bodies, approve rules, query native Memories,
-or render UI. Both invoke the installed `.pyz`; editing the checkout cannot
-change the live Hook runtime.
+Other `SessionStart` sources and `PostCompact` are no-op. Hooks do not inspect prompt semantics, persist proposal bodies, approve rules, query native Memories, or render UI. Both invoke the installed `.pyz`; editing the checkout cannot change the live Hook runtime.
 
-## Existing legacy Store
+## Legacy pre-Core-v1 Store (`< v0.3.0`, two-hop bridge via `v0.8.0`)
 
-Setup returns `migration_required` and performs no migration. First produce a
-read-only plan:
+Existing `v0.5–v0.8` Core v1 Stores upgrade to `v2.0` with zero migration. If an offline machine still has a pre-Core-v1 (`< v0.3.0`) Store, v2.0 `setup` fails closed with `migration_required` and `upgrade_bridge: "v0.8.0"`. Complete the Core v1 cutover using the immutable `v0.8.0` release first, then upgrade to `v2.0`:
 
 ```powershell
-python -m agent_memory_sidecar maintenance core-cutover --dry-run
+# Step 1 (on immutable v0.8.0):
+python -B -m agent_memory_sidecar maintenance core-cutover --dry-run
+python -B -m agent_memory_sidecar maintenance core-cutover --apply --plan-hash <hash> --approval-ref <current-ref>
+
+# Step 2 (upgrade to immutable v2.0.0):
+python -B plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py bootstrap --version v2.0.0 --apply
 ```
-
-Review its table counts, copy/drop policy, artifact hash, backup destination and
-`plan_hash`. Apply is a separate authorized operation:
-
-```powershell
-python -m agent_memory_sidecar maintenance core-cutover --apply --plan-hash <hash> --approval-ref <current-ref>
-```
-
-The operation preserves a permanent checksum-protected backup and restores the
-legacy Store and Hook configuration if verification fails.
 
 ## What doctor proves
 
-Doctor verifies:
+Doctor performs a strictly read-only inspection verifying:
 
+- no pending rule (`transactions/`) or sync (`instruction-sync-recovery.json`) recovery journals;
 - exactly seven Core tables, schema fingerprint, FK and SQLite integrity;
 - artifact content hash and immutable path;
-- exact Hook commands and compact matcher;
+- exact Hook commands, interpreter availability, and compact matcher;
 - installed Skill checksum;
 - global source/target complete-file parity when configured.
 
-It does not prove that Desktop invoked a Hook, that a model followed a rule, or
-that continuity survived a new task. Those require real Desktop acceptance.
+It does not prove that Desktop invoked a Hook, that a model followed a rule, or that continuity survived a new task. Those require real Desktop acceptance.

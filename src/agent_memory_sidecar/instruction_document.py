@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import hashlib
 import re
 from collections.abc import Sequence
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from .errors import CoreError
-from .proposal import RuleBundleItem, RuleProposal
+from .proposal import RuleProposal
 
 
 InstructionTarget = Literal["global_agents", "project_agents"]
@@ -74,9 +75,7 @@ class ConfirmedRule:
                 "trigger": trigger,
                 "action": action,
                 "skip_boundary": skip_boundary,
-                "scope": (
-                    "global" if target == "global_agents" else "project"
-                ),
+                "scope": "global" if target == "global_agents" else "project",
                 "why": "persisted instruction parse",
                 "evidence": "persisted instruction bytes",
                 "instruction_target": target,
@@ -124,12 +123,7 @@ class DocumentSnapshot:
 
     @property
     def managed_block_bytes(self) -> int:
-        return len(
-            managed_block_bytes(
-                self.rules,
-                newline=_newline_for_data(self.data),
-            )
-        )
+        return len(managed_block_bytes(self.rules, newline=_newline_for_data(self.data)))
 
     def capacity_dict(self) -> dict[str, object]:
         managed = self.managed_block_bytes
@@ -139,6 +133,7 @@ class DocumentSnapshot:
             "managed_block_bytes": managed,
             "managed_block_budget_bytes": MAX_MANAGED_BLOCK_BYTES,
             "remaining_bytes": max(0, MAX_MANAGED_BLOCK_BYTES - managed),
+            "budget_bar": format_budget_bar(managed, managed),
             "document_bytes": len(self.data),
             "rule_count": len(self.rules),
             "shadowed": self.shadowed,
@@ -157,7 +152,6 @@ class FilePlan:
     rule: ConfirmedRule
     action: str
     outside_unchanged: bool
-    affected_rules: tuple[ConfirmedRule, ...] = ()
 
     def capacity_dict(self) -> dict[str, object]:
         newline = _newline_for_data(self.before)
@@ -167,20 +161,18 @@ class FilePlan:
             newline=newline,
         )
 
+    def unified_diff(self) -> str:
+        return unified_diff_text(self.before, self.after, label=self.path.name)
+
+    def budget_bar(self) -> str:
+        before_b = len(managed_block_bytes(self.before_rules, newline=_newline_for_data(self.before)))
+        after_b = len(managed_block_bytes(self.after_rules, newline=_newline_for_data(self.after)))
+        return format_budget_bar(before_b, after_b)
+
     def to_dict(self) -> dict[str, object]:
-        before_managed = len(
-            managed_block_bytes(
-                self.before_rules,
-                newline=_newline_for_data(self.before),
-            )
-        )
-        after_managed = len(
-            managed_block_bytes(
-                self.after_rules,
-                newline=_newline_for_data(self.after),
-            )
-        )
-        result: dict[str, object] = {
+        before_managed = len(managed_block_bytes(self.before_rules, newline=_newline_for_data(self.before)))
+        after_managed = len(managed_block_bytes(self.after_rules, newline=_newline_for_data(self.after)))
+        return {
             "action": self.action,
             "path": str(self.path),
             "before_sha256": f"sha256:{_sha256(self.before)}",
@@ -188,26 +180,8 @@ class FilePlan:
             "before_managed_block_bytes": before_managed,
             "projected_managed_block_bytes": after_managed,
             "managed_block_budget_bytes": MAX_MANAGED_BLOCK_BYTES,
+            "budget_bar": format_budget_bar(before_managed, after_managed),
             "outside_unchanged": self.outside_unchanged,
-            "rule": self.rule.to_dict(),
-        }
-        if self.affected_rules:
-            result["affected_rules"] = [
-                rule.to_dict() for rule in self.affected_rules
-            ]
-        return result
-
-
-@dataclass(frozen=True)
-class PlannedRuleMutation:
-    card_id: str
-    action: str
-    rule: ConfirmedRule
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "card_id": self.card_id,
-            "action": self.action,
             "rule": self.rule.to_dict(),
         }
 
@@ -224,146 +198,67 @@ class RuleView:
             "path": str(self.path),
             "shadowed": self.shadowed,
             "user_status": "已停用" if self.shadowed else "生效中",
-            "user_scope": (
-                "跨项目"
-                if self.rule.target == "global_agents"
-                else "本项目"
-            ),
+            "user_scope": "跨项目" if self.rule.target == "global_agents" else "本项目",
         }
 
 
+def unified_diff_text(before: bytes, after: bytes, *, label: str = "AGENTS.md") -> str:
+    if before == after:
+        return ""
+    before_lines = before.decode("utf-8").splitlines(keepends=True)
+    after_lines = after.decode("utf-8").splitlines(keepends=True)
+    chunks: list[str] = []
+    for line in difflib.unified_diff(
+        before_lines,
+        after_lines,
+        fromfile=f"a/{label}",
+        tofile=f"b/{label}",
+        n=2,
+    ):
+        if line.endswith("\n"):
+            chunks.append(line)
+        else:
+            chunks.append(f"{line}\n\\ No newline at end of file\n")
+    return "".join(chunks)
+
+
+def format_budget_bar(
+    before_bytes: int,
+    projected_bytes: int,
+    budget_bytes: int = MAX_MANAGED_BLOCK_BYTES,
+    *,
+    width: int = 10,
+) -> str:
+    def _meter(value: int) -> str:
+        pct = (value / budget_bytes) * 100.0 if budget_bytes else 0.0
+        filled = min(width, max(0, round((value / budget_bytes) * width))) if budget_bytes else 0
+        bar = "█" * filled + "░" * (width - filled)
+        flag = " OVER" if value > budget_bytes else ""
+        return f"[{bar}] {value:,} / {budget_bytes:,} B ({pct:.1f}%{flag})"
+
+    if before_bytes == projected_bytes:
+        return _meter(projected_bytes)
+    delta = projected_bytes - before_bytes
+    sign = "+" if delta > 0 else ""
+    return f"{_meter(projected_bytes)} ({sign}{delta:,} B from {before_bytes:,} B)"
+
+
 def plan_deploy(
-    *, snapshot: DocumentSnapshot, proposal: RuleProposal,
+    *,
+    snapshot: DocumentSnapshot,
+    proposal: RuleProposal,
     supersedes: str | Sequence[str] | None = None,
 ) -> FilePlan:
-    """Plan one deployment against observed bytes, including both capacity budgets."""
     if proposal.instruction_target != snapshot.target:
         raise CoreError("instruction_rule_target_mismatch", "rule must match the observed target")
     _assert_writable(snapshot)
     rule = ConfirmedRule.from_proposal(proposal, validate_capacity=False)
     updated, action = _deploy_rules(
-        snapshot.rules, rule=rule, supersedes=normalize_supersedes(supersedes),
+        snapshot.rules,
+        rule=rule,
+        supersedes=normalize_supersedes(supersedes),
     )
     return plan_replace(snapshot=snapshot, rules=updated, rule=rule, action=action)
-
-
-def plan_deploy_bundle(
-    *, snapshot: DocumentSnapshot, items: tuple[RuleBundleItem, ...]
-) -> tuple[FilePlan, tuple[PlannedRuleMutation, ...]]:
-    """Plan the exact bundle against observed bytes without mutation or recovery."""
-    if not items or any(item.proposal.instruction_target != snapshot.target for item in items):
-        raise CoreError("invalid_rule_bundle", "bundle items must match the observed target")
-    items = tuple(sorted(items, key=lambda item: item.card_id))
-    _assert_writable(snapshot)
-    original_by_id = {rule.rule_id: rule for rule in snapshot.rules}
-    original_positions = {
-        rule.rule_id: index for index, rule in enumerate(snapshot.rules)
-    }
-    original_ids = set(original_by_id)
-    used_supersedes: set[str] = set()
-    new_rule_ids: set[str] = set()
-    prepared: list[
-        tuple[RuleBundleItem, ConfirmedRule, tuple[str, ...]]
-    ] = []
-    for item in items:
-        rule = ConfirmedRule.from_proposal(item.proposal, validate_capacity=False)
-        supersedes = normalize_supersedes(item.supersedes)
-        if rule.rule_id in new_rule_ids:
-            raise CoreError(
-                "invalid_rule_bundle",
-                "rule bundle produces duplicate confirmed rules",
-                rule_id=rule.rule_id,
-            )
-        overlap = sorted(used_supersedes.intersection(supersedes))
-        if overlap:
-            raise CoreError(
-                "invalid_rule_bundle",
-                "rule bundle items cannot supersede the same existing rule",
-                overlapping_rule_ids=overlap,
-            )
-        missing_from_before = sorted(
-            rule_id for rule_id in supersedes if rule_id not in original_ids
-        )
-        if missing_from_before:
-            raise CoreError(
-                "rule_revision_stale",
-                "rule bundle supersedes do not exist in the fresh target snapshot",
-                missing_rule_ids=missing_from_before,
-            )
-        if not supersedes and rule.rule_id in original_ids:
-            raise CoreError(
-                "rule_bundle_not_applicable",
-                "every selected rule must still produce a change",
-                rule_id=rule.rule_id,
-            )
-        if supersedes == (rule.rule_id,):
-            raise CoreError(
-                "rule_bundle_not_applicable",
-                "every selected rule must still produce a change",
-                rule_id=rule.rule_id,
-            )
-        prepared.append((item, rule, supersedes))
-        new_rule_ids.add(rule.rule_id)
-        used_supersedes.update(supersedes)
-    surviving_ids = original_ids - used_supersedes
-    duplicate_survivors = sorted(new_rule_ids.intersection(surviving_ids))
-    if duplicate_survivors:
-        raise CoreError(
-            "instruction_edit_duplicate",
-            "rule bundle would duplicate an unaffected confirmed rule",
-            rule_ids=duplicate_survivors,
-        )
-
-    positioned: list[tuple[int, int, str, ConfirmedRule]] = [
-        (index, 0, rule.rule_id, rule)
-        for index, rule in enumerate(snapshot.rules)
-        if rule.rule_id in surviving_ids
-    ]
-    mutations: list[PlannedRuleMutation] = []
-    affected: list[ConfirmedRule] = []
-    for item, rule, supersedes in prepared:
-        if supersedes:
-            position = min(original_positions[value] for value in supersedes)
-            action = "consolidated" if len(supersedes) > 1 else "replaced"
-            kind = 1
-        else:
-            position = len(snapshot.rules)
-            action = "deployed"
-            kind = 2
-        positioned.append((position, kind, rule.rule_id, rule))
-        mutations.append(
-            PlannedRuleMutation(
-                card_id=item.card_id,
-                action=action,
-                rule=rule,
-            )
-        )
-        affected.append(rule)
-    current = tuple(
-        value[3]
-        for value in sorted(
-            positioned,
-            key=lambda value: (value[0], value[1], value[2]),
-        )
-    )
-    if len({rule.rule_id for rule in current}) != len(current):
-        raise CoreError(
-            "invalid_rule_bundle",
-            "rule bundle produces duplicate confirmed rules",
-        )
-    if current == snapshot.rules:
-        raise CoreError(
-            "rule_bundle_not_applicable",
-            "selected rule set does not change the target",
-        )
-    plan = plan_replace(
-        snapshot=snapshot,
-        rules=current,
-        rule=affected[0],
-        action="bundle_deployed",
-        affected_rules=tuple(affected),
-    )
-    return plan, tuple(mutations)
 
 
 def plan_replace(
@@ -372,29 +267,18 @@ def plan_replace(
     rules: tuple[ConfirmedRule, ...],
     rule: ConfirmedRule,
     action: str,
-    affected_rules: tuple[ConfirmedRule, ...] = (),
 ) -> FilePlan:
     if any(item.target != snapshot.target for item in rules):
-        raise CoreError(
-            "instruction_rule_target_mismatch",
-            "every rule must match the selected target",
-        )
+        raise CoreError("instruction_rule_target_mismatch", "every rule must match the selected target")
     after = replace_managed_region(
         snapshot.data,
         target=snapshot.target,
         rules=rules,
         path=snapshot.path,
     )
-    verified = read_document_bytes(
-        data=after,
-        path=snapshot.path,
-        target=snapshot.target,
-    )
+    verified = read_document_bytes(data=after, path=snapshot.path, target=snapshot.target)
     if verified.rules != rules:
-        raise CoreError(
-            "instruction_round_trip_failed",
-            "planned instruction rules did not round-trip",
-        )
+        raise CoreError("instruction_round_trip_failed", "planned instruction rules did not round-trip")
     if snapshot.outside != verified.outside:
         raise CoreError(
             "instruction_outside_bytes_changed",
@@ -412,13 +296,10 @@ def plan_replace(
         rule=rule,
         action=action,
         outside_unchanged=True,
-        affected_rules=affected_rules,
     )
 
 
-def read_document_bytes(
-    *, data: bytes, path: Path, target: InstructionTarget
-) -> DocumentSnapshot:
+def read_document_bytes(*, data: bytes, path: Path, target: InstructionTarget) -> DocumentSnapshot:
     parsed = _parse_document(data, target=target, path=path)
     return DocumentSnapshot(
         target=target,
@@ -475,12 +356,14 @@ def measure_capacity(
     measurements = []
     for rule in rules:
         actual_bytes = len(render_rule(rule, newline="\n").encode("utf-8"))
-        measurements.append({
-            "rule_id": rule.rule_id,
-            "actual_bytes": actual_bytes,
-            "budget_bytes": MAX_RENDERED_RULE_BYTES,
-            "exceeded": actual_bytes > MAX_RENDERED_RULE_BYTES,
-        })
+        measurements.append(
+            {
+                "rule_id": rule.rule_id,
+                "actual_bytes": actual_bytes,
+                "budget_bytes": MAX_RENDERED_RULE_BYTES,
+                "exceeded": actual_bytes > MAX_RENDERED_RULE_BYTES,
+            }
+        )
     projected_bytes = len(managed_block_bytes(rules, newline=newline))
     return {
         "rules": measurements,
@@ -493,22 +376,14 @@ def measure_capacity(
     }
 
 
-def managed_block_bytes(
-    rules: tuple[ConfirmedRule, ...], *, newline: str
-) -> bytes:
+def managed_block_bytes(rules: tuple[ConfirmedRule, ...], *, newline: str) -> bytes:
     if not rules:
         return b""
     body = (newline * 2).join(
-        [MANAGED_BLOCK_HEADING]
-        + [render_rule(rule, newline=newline) for rule in rules]
+        [MANAGED_BLOCK_HEADING] + [render_rule(rule, newline=newline) for rule in rules]
     )
     return (
-        MANAGED_BLOCK_START
-        + newline
-        + body
-        + newline
-        + MANAGED_BLOCK_END
-        + newline
+        MANAGED_BLOCK_START + newline + body + newline + MANAGED_BLOCK_END + newline
     ).encode("utf-8")
 
 
@@ -524,29 +399,16 @@ def render_rule(rule: ConfirmedRule, *, newline: str) -> str:
 
 
 def rule_hash(
-    *,
-    target: InstructionTarget,
-    trigger: str,
-    action: str,
-    skip_boundary: str,
+    *, target: InstructionTarget, trigger: str, action: str, skip_boundary: str
 ) -> str:
-    return hashlib.sha256(
-        "\0".join((target, trigger, action, skip_boundary)).encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256("\0".join((target, trigger, action, skip_boundary)).encode("utf-8")).hexdigest()
 
 
 def rule_id_for(
-    *,
-    target: InstructionTarget,
-    trigger: str,
-    action: str,
-    skip_boundary: str,
+    *, target: InstructionTarget, trigger: str, action: str, skip_boundary: str
 ) -> str:
     return "rule_" + rule_hash(
-        target=target,
-        trigger=trigger,
-        action=action,
-        skip_boundary=skip_boundary,
+        target=target, trigger=trigger, action=action, skip_boundary=skip_boundary
     )[:12]
 
 
@@ -557,9 +419,7 @@ def validate_rule_id(value: str) -> str:
     return text
 
 
-def normalize_supersedes(
-    values: str | Sequence[str] | None,
-) -> tuple[str, ...]:
+def normalize_supersedes(values: str | Sequence[str] | None) -> tuple[str, ...]:
     if values is None:
         return ()
     raw = (values,) if isinstance(values, str) else tuple(values)
@@ -583,36 +443,22 @@ class _Parsed:
     outside: bytes
 
 
-def _parse_document(
-    data: bytes, *, target: InstructionTarget, path: Path
-) -> _Parsed:
+def _parse_document(data: bytes, *, target: InstructionTarget, path: Path) -> _Parsed:
     try:
         data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise CoreError(
-            "instruction_encoding_unsupported",
-            "instruction target must be UTF-8",
-            path=str(path),
-        ) from exc
+        raise CoreError("instruction_encoding_unsupported", "instruction target must be UTF-8", path=str(path)) from exc
     start = MANAGED_BLOCK_START.encode("ascii")
     end = MANAGED_BLOCK_END.encode("ascii")
     newline = "\r\n" if b"\r\n" in data else "\n"
     if data.count(start) == 0 and data.count(end) == 0:
         return _Parsed((), None, None, None, newline, data)
     if data.count(start) != 1 or data.count(end) != 1:
-        raise CoreError(
-            "managed_instruction_block_invalid",
-            "target must contain zero or one complete managed block",
-            path=str(path),
-        )
+        raise CoreError("managed_instruction_block_invalid", "target must contain zero or one complete managed block", path=str(path))
     marker_start = data.index(start)
     marker_end = data.index(end)
     if marker_end <= marker_start:
-        raise CoreError(
-            "managed_instruction_block_invalid",
-            "managed instruction delimiters are out of order",
-            path=str(path),
-        )
+        raise CoreError("managed_instruction_block_invalid", "managed instruction delimiters are out of order", path=str(path))
     region_end = marker_end + len(end)
     if data[region_end : region_end + 2] == b"\r\n":
         region_end += 2
@@ -621,26 +467,16 @@ def _parse_document(
     separator = newline.encode("ascii") * 2
     region_start = (
         marker_start - len(separator)
-        if marker_start >= len(separator)
-        and data[marker_start - len(separator) : marker_start] == separator
+        if marker_start >= len(separator) and data[marker_start - len(separator) : marker_start] == separator
         else marker_start
     )
-    lines = (
-        data[marker_start + len(start) : marker_end]
-        .decode("utf-8")
-        .replace("\r\n", "\n")
-        .split("\n")
-    )
+    lines = data[marker_start + len(start) : marker_end].decode("utf-8").replace("\r\n", "\n").split("\n")
     while lines and not lines[0].strip():
         lines.pop(0)
     while lines and not lines[-1].strip():
         lines.pop()
     if not lines or lines.pop(0) != MANAGED_BLOCK_HEADING:
-        raise CoreError(
-            "managed_instruction_block_invalid",
-            "managed instruction heading is invalid",
-            path=str(path),
-        )
+        raise CoreError("managed_instruction_block_invalid", "managed instruction heading is invalid", path=str(path))
     rules: list[ConfirmedRule] = []
     while lines:
         while lines and not lines[0].strip():
@@ -649,52 +485,25 @@ def _parse_document(
             break
         header = lines.pop(0)
         if not header.startswith("### ") or len(lines) < 3:
-            raise CoreError(
-                "managed_instruction_block_invalid",
-                "managed rule structure is invalid",
-                path=str(path),
-            )
+            raise CoreError("managed_instruction_block_invalid", "managed rule structure is invalid", path=str(path))
         stored_id = validate_rule_id(header[4:])
         fields: dict[str, str] = {}
         for expected in ("When", "Do", "Skip"):
             match = _FIELD_PATTERN.fullmatch(lines.pop(0))
             if match is None or match.group(1) != expected:
-                raise CoreError(
-                    "managed_instruction_block_invalid",
-                    f"managed rule field {expected} is invalid",
-                    path=str(path),
-                )
+                raise CoreError("managed_instruction_block_invalid", f"managed rule field {expected} is invalid", path=str(path))
             fields[expected] = match.group(2)
         rule = ConfirmedRule.create(
-            target=target,
-            trigger=fields["When"],
-            action=fields["Do"],
-            skip_boundary=fields["Skip"],
+            target=target, trigger=fields["When"], action=fields["Do"], skip_boundary=fields["Skip"]
         )
         if rule.rule_id != stored_id:
-            raise CoreError(
-                "managed_instruction_rule_id_mismatch",
-                "managed rule id does not match its content",
-                path=str(path),
-                rule_id=stored_id,
-            )
+            raise CoreError("managed_instruction_rule_id_mismatch", "managed rule id does not match its content", path=str(path), rule_id=stored_id)
         rules.append(rule)
     ids = [rule.rule_id for rule in rules]
     if len(ids) != len(set(ids)):
-        raise CoreError(
-            "managed_instruction_rule_duplicate",
-            "managed block contains duplicate rule ids",
-            path=str(path),
-        )
+        raise CoreError("managed_instruction_rule_duplicate", "managed block contains duplicate rule ids", path=str(path))
     outside = data[:region_start] + data[region_end:]
-    return _Parsed(
-        tuple(rules),
-        marker_start,
-        region_start,
-        region_end,
-        newline,
-        outside,
-    )
+    return _Parsed(tuple(rules), marker_start, region_start, region_end, newline, outside)
 
 
 def _deploy_rules(
@@ -704,45 +513,23 @@ def _deploy_rules(
     supersedes: tuple[str, ...],
 ) -> tuple[tuple[ConfirmedRule, ...], str]:
     existing_ids = [item.rule_id for item in existing]
-    existing_new_indexes = [
-        index for index, item in enumerate(existing) if item.rule_id == rule.rule_id
-    ]
+    existing_new_indexes = [i for i, item in enumerate(existing) if item.rule_id == rule.rule_id]
     if not supersedes:
         if existing_new_indexes:
             return existing, "noop"
         return (*existing, rule), "deployed"
-
     missing = [rule_id for rule_id in supersedes if rule_id not in existing_ids]
     if missing:
-        raise CoreError(
-            "rule_revision_invalid",
-            "every superseded rule must exist in the selected target",
-            missing_rule_ids=missing,
-        )
+        raise CoreError("rule_revision_invalid", "every superseded rule must exist in the selected target", missing_rule_ids=missing)
     if existing_new_indexes and rule.rule_id not in supersedes:
-        raise CoreError(
-            "instruction_edit_duplicate",
-            "edited rule already exists outside the superseded set",
-            rule_id=rule.rule_id,
-        )
-
-    replaced_indexes = [
-        index
-        for index, item in enumerate(existing)
-        if item.rule_id in supersedes
-    ]
-    insertion_index = min(replaced_indexes)
-    updated = [
-        item for item in existing if item.rule_id not in supersedes
-    ]
+        raise CoreError("instruction_edit_duplicate", "edited rule already exists outside the superseded set", rule_id=rule.rule_id)
+    insertion_index = min(i for i, item in enumerate(existing) if item.rule_id in supersedes)
+    updated = [item for item in existing if item.rule_id not in supersedes]
     updated.insert(insertion_index, rule)
     result = tuple(updated)
     if result == existing:
         return existing, "noop"
-    return (
-        result,
-        "consolidated" if len(supersedes) > 1 else "replaced",
-    )
+    return result, ("consolidated" if len(supersedes) > 1 else "replaced")
 
 
 def _newline_for_data(data: bytes) -> str:

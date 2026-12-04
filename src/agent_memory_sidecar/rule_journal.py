@@ -257,9 +257,11 @@ class FileTransactionCoordinator:
                     plans=plans,
                     source_event_id=source_event_id,
                 )
+                written: list[FilePlan] = []
                 try:
                     for plan in plans:
                         if plan.after != plan.before:
+                            written.append(plan)
                             self._atomic_write(plan.path, plan.after)
                         actual = read_document(
                             path=plan.path,
@@ -281,14 +283,22 @@ class FileTransactionCoordinator:
                     return transaction_id
                 except BaseException:
                     if not committed:
-                        for plan in reversed(plans):
-                            restore_file(
-                                path=plan.path,
-                                existed=plan.existed,
-                                data=plan.before,
-                            )
-                        self._discard_journal(journal, ignore_errors=True)
-                        self._remove_empty_journal_root()
+                        preserved_concurrent = False
+                        for plan in reversed(written):
+                            current = read_document(path=plan.path, target=plan.target)
+                            if current.existed == plan.existed and current.data == plan.before:
+                                continue
+                            if current.existed and current.data == plan.after:
+                                restore_file(
+                                    path=plan.path,
+                                    existed=plan.existed,
+                                    data=plan.before,
+                                )
+                            else:
+                                preserved_concurrent = True
+                        if not preserved_concurrent:
+                            self._discard_journal(journal, ignore_errors=True)
+                            self._remove_empty_journal_root()
                     raise
         except BaseException as exc:
             if committed:

@@ -1,64 +1,61 @@
-# Agent Memory 用户指南（四宿主版）
+# Agent Memory 用户指南（v2.0）
 
 - Status: active
 - Owner layer: project_docs
-- Last verified: 2026-12-03
-- Evidence: [L3 接口规范](specs/interface.md)、[Core v1 contract](../specs/agent-memory-core-v1.md)、[ADR 0059](decisions/0059-bounded-behavior-set-evolution.zh.md)、[ADR 0070](decisions/0070-atomic-review-pack-rule-bundles.zh.md)、[ADR 0081](decisions/0081-capacity-preflight-and-owner-delivery.zh.md)、[ADR 0083](decisions/0083-multihost-capability-ladder.zh.md)、[ADR 0084](decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md)
+- Last verified: 2026-12-04
+- Evidence: [L3 接口规范](specs/interface.md)、[Global instruction sync v1](../specs/global-instruction-sync-v1.md)、[ADR 0083](decisions/0083-multihost-capability-ladder.zh.md)、[ADR 0085](decisions/0085-v2-ablation-and-core-convergence.zh.md)
 
-## 一句话与四宿主能力边界
+## 一句话定位与四宿主边界
 
-Agent Memory 以单一必遵行为源 `AGENTS.md` 为中心，按三阶能力阶梯（[ADR 0083](decisions/0083-multihost-capability-ladder.zh.md)）服务四个本机宿主：
+Agent Memory v2.0 只做两件事：**四宿主全局 `AGENTS.md` 按需同步（L1）** + **Codex 有界协作规则读写与撤销（L3）**。
 
-| 宿主 | L1 全局规范同步 | L2 只读工程理解与复盘（Scout） | L3 确定性规则写入与撤销（Core） |
-|---|---|---|---|
-| **Codex** | 支持（`~/.codex/AGENTS.md`） | 支持（30 天历史 + 源码 + 可选规则预演） | **支持（唯一 L3 规则写入口）** |
-| **Pi** | 支持（`~/.pi/agent/AGENTS.md`） | 候选支持（当前设计 + 当前会话可见记录，仅输出工程建议） | 不支持（不写规则） |
-| **Claude Code** | 支持（`~/.claude/CLAUDE.md`，显式加入） | 候选支持（当前设计 + 当前会话可见记录，仅输出工程建议） | 不支持（不写规则） |
-| **Antigravity** | 支持（双文件切分 `config/rules/01-global-charter.md` + `02-confirmed-rules.md`，单文件 `<= 24,000 B`，显式加入） | 候选支持（当前设计 + 当前会话可见记录，仅输出工程建议） | 不支持（不写规则） |
+| 宿主 | L1 全局规范同步（`agent-memory sync`） | L3 规则读写与撤销（`agent-memory rule`） |
+|---|---|---|
+| **Codex** | 支持（`~/.codex/AGENTS.md`） | **支持（唯一 L3 规则写入口）** |
+| **Pi** | 支持（`~/.pi/agent/AGENTS.md`） | 不支持（待宿主原生确认 ADR） |
+| **Claude Code** | 支持（显式接入 `~/.claude/CLAUDE.md`） | 不支持（待宿主原生确认 ADR） |
+| **Antigravity** | 支持（显式接入 `config/rules/01-global-charter.md` + `02-confirmed-rules.md`，单文件 `<= 24,000 B`） | 不支持（待宿主原生确认 ADR） |
 
-> **Antigravity `/learn` 使用边界**：Antigravity 原生 `` `/learn` `` 仅用于**项目本地工作区规则**，**不要**用它改写由 L1 受管同步的全局 `config/rules/01-global-charter.md` / `02-confirmed-rules.md`；手动改写受管全局文件会触发 L1 `instructions sync` 漂移阻断或跨宿主脑裂。全局跨宿主规则统一在 Codex 通过明确授权发布，再由 L1 同步到四宿主。
+> **Antigravity `/learn` 边界**：Antigravity 原生 `` `/learn` `` 仅用于项目本地工作区规则，不要用它修改由 L1 同步管理的全局 `01/02` 规则文件；否则会触发 `global_instruction_drift` 阻断。
 
-## 常用入口（何时说什么、你会收到什么）
+## 日常怎么用（触发方式、代理动作与结果）
 
-1. **同步四宿主全局规范（L1 规范同步）**：说「`同步并部署本机 Agent Memory`」（由 Anchor 校验不可变 Release 后调用 verified portable 的 `instructions sync`）。系统先返回目标哈希与 `plan_hash` 预览，无漂移时按授权同步全部已加入宿主，漂移时原地停止不强行覆盖。
-2. **安装或升级四宿主能力（Core / Plugin / Skills）**：由维护者在本仓显式预览 `python -B scripts/deploy_multihost.py --dry-run --version <vX.Y.Z>`，核对变更范围后再另行授权执行 `--apply --version <vX.Y.Z>`（此命令会跨四宿主调和工作站、插件与技能副本，不是单纯的 L1 规范同步）。
-3. **看懂一个陌生工程（不改代码）**：在目标工程会话中说「`看懂当前工程全貌`」或「`梳理当前工程的角色、场景和操作流程`」。Scout 只读源码与正式文档，在当前聊天返回分点简报（目标、主流程、关键交接、异常恢复）和同源 Markdown 完整报告链接（含分组 Mermaid 架构图与折叠明细表）。
-4. **深度复盘项目与沉淀建议**：按所在宿主调用显式入口：
-   - **Codex**：发送「`$global-owner-scout 复盘当前项目`」（支持 30 天历史与规则预演，允许用 `确认 <card_id>@<selection_token>` 单选或整包原子写入）；
-   - **Pi**：发送「`/skill:global-owner-scout 复盘当前项目`」（只读输出当前会话可见记录与工程建议，不写规则）；
-   - **Claude Code**：发送「`/agent-memory-sidecar:global-owner-scout 复盘当前项目`」（首次复盘前需先按 README 经 `prepare_claude_runtime.mjs` 准备本地插件 SDK；只读输出工程建议，不写规则）；
-   - **Antigravity**：在目标工程对话中点名调用 `global-owner-scout` 技能复盘当前项目（只读输出工程建议，不写规则）。
-5. **日常记住、查看、编辑或撤销规则（Codex L3）**：普通工作保持安静。明确说「记住……」「查看本项目和跨项目规则」「把 `rule_...` 修改为……」「撤销 `rule_...`」即可；明确且无歧义的「记住」本身就是一次授权，不再二次追问。
+### 1. 同步四宿主全局规范（L1）
 
-## 日常规则治理边界（Codex L3）
+- **何时用**：您更新并推送了私有规范源 `global/AGENTS.md` 后，或要在另一台机器同步本机宿主规范时。若本机随后需要通过 Codex L3 直接向本地私有规范仓库提交全局规则修改，请用 `agent-memory setup --apply --global-rules-source <本地规范仓库> --rebind-global-rules-source` 显式绑定该本地可编辑签出。
+- **怎么做**：
+  ```powershell
+  agent-memory sync --dry-run
+  agent-memory sync --apply --plan-hash <preview-plan-hash>
+  ```
+  首次接入新宿主时显式传入 `--source <canonical-repo>` 及对应目录（`--codex-home` / `--pi-agent-dir` / `--claude-home` / `--antigravity-home`）。如需退场 Claude 或 Antigravity，先用 `--unenroll-claude` / `--unenroll-antigravity` 预览，再带 `--apply --plan-hash` 精确卸载。
+- **你会收到什么**：预览展示源码 commit、目标宿主清单与 `plan_hash`；应用后逐宿主读回校验，并明确提示需刷新会话生效，同时标注他机与模型采用尚未验证。
 
-提出新规则前，Agent 先核对实际规则与当前任务已读取的项目规范：
+### 2. 记住、查看、修改或撤销协作规则（Codex L3）
 
-- **已覆盖**：说明无需新增，不写文件。
-- **修正旧规则 / 合并重叠规则**：用 `--supersedes` 原子替换旧规则，展示精确前后对比，不堆积近似规则。
-- **项目事实、架构或长流程**：路由到对应项目文档或 Skill，不塞进 `AGENTS.md` 受管块。
-- **含义不清**：只展示澄清草案，不创建 `待确认` token，不写文件。
+- **何时用**：普通开发保持完全安静，不再每轮弹窗或注入发现提示。当您明确想固化一条长期协作约束时，直接说：
+  - 「记住一条本项目/跨项目规则：……」
+  - 「查看当前生效的协作规则」
+  - 「把 `rule_...` 修改为……」或「合并 `rule_a` 和 `rule_b`」
+  - 「撤销 `rule_...`」
+- **代理怎么处理**：
+  1. 先运行只读 `agent-memory rule list` 与 `agent-memory rule plan` 生成 **Unified Diff**、`x / 8,192 B` 受管块预算条，以及编辑/合并时的逐条原条款对照。
+  2. 如果您的请求无歧义，代理直接用当前消息的授权锚点完成写入或撤销并读回目标文件；如果范围、边界或合并取舍有歧义，代理先展示 Unified Diff，等您确认后再写。
+  3. 项目规则写入当前主目录 `AGENTS.md`；跨项目规则同事务更新绑定规范源与本机 `~/.codex/AGENTS.md`（离线本机立即生效），随后再执行普通 Git 推送并分开汇报本机生效与跨机发布。
+- **预算与边界**：单条规则上限 `1,024 B`，受管块上限 `8,192 B`。超限时只读预演直接阻断，不静默裁词、不自动删旧规则，也不降级为可选笔记。
 
-### 什么适合成为规则
+### 3. 安装与自检
 
-规则必须降低未来重复解释或纠正成本，并明确 `When`（何时适用）、`Do`（做什么）、`Skip`（何时跳过）、`scope`（本项目或跨项目）、`why` 与 `evidence`。一次性要求、猜测、敏感信息以及项目专属事实不进入 Agent Memory。
+```powershell
+# 校验并安装最新稳定不可变 Release（公开单源薄入口；Pi/Claude/Antigravity 仅需 L1 时追加 --l1-only）
+python -B plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py bootstrap --apply
 
-### 作用域与容量预演
+# 或从已验证 Release wheel 安装
+python -m pip install .\agent_memory_sidecar-2.0.0-py3-none-any.whl
+python -B -m agent_memory_sidecar setup --apply
+python -B -m agent_memory_sidecar doctor
+```
 
-- **本项目**：写入当前 primary folder 根目录的 `AGENTS.md`；非空 `AGENTS.override.md` 会使对应规则显示为 `已停用`。
-- **跨项目**：同时写入绑定的私有 Git 规范源和本机 `~/.codex/AGENTS.md`；提交并推送私有源后，再经 L1 同步到其余已加入宿主。
-- **容量预演**：写入前只读预演单条（1 KiB）与整块（8 KiB）工程预算；超限时准确指出阻断处并保留全部原条款与例外，不靠盲目删词硬塞，也不用可选记忆笔记替代正式规则。
-
-## Scout 交付与续接说明
-
-- **默认消费面**：四宿主统一默认输出轻量 Markdown 简报与同源只读报告（内置分组 Mermaid 图与可折叠附录）；Codex 按需支持单平面交互 HTML 视图（无原生桥接时提供一键复制续接定位）。
-- **自然续接**：围绕报告中的某模块、路径或建议追问时，Agent 沿原报告哈希恢复上下文，不重跑普查，也不把讨论或点击视为写入授权。
-- **原报告原子确认（Codex）**：从 Review Pack 精确选择一张或多张可确认卡后，系统在最新 Owner 快照上联合重算并整包原子提交（全部成功，或零写入）。
-- **已退役路径**：原长期暂停的 Scheduled 周期复盘分支已随 [ADR 0084](decisions/0084-retire-scheduled-scout-and-ux-convergence.zh.md) 退役，日常复盘统一通过上述交互入口完成。
-
-## 状态与失败含义
-
-- **`待确认`**：当前作用域存在未过期（最长 24 小时）proposal token。
-- **`生效中`**：实际目标文件中存在可解析规则且未被 override 屏蔽（数据库、Git 提交或口头声明均不能单独证明）。
-- **`已停用`**：规则已撤销或被 override 屏蔽；当前会话可能保留已加载旧指令，须在新任务验证生效。
-- **`未保存` / `未部署` / `未证明`**：分别表示未通过授权/作用域校验、未通过漂移/容量/权限检查、或已部署但尚缺真实新任务自然采用证据。Global 操作返回 `publication_required=true` 时，跨设备传播以私有 Git 推送及 L1 同步完成为准。
+- 现有 `v0.5–v0.8` 工作站升级 `v2.0` 无需迁移数据库；若本机存在未完成的文件事务（`transactions/` 或 `instruction-sync-recovery.json`），`setup` 与 `doctor` 会原地保留并阻断。
+- 若遇到更早的 pre-Core-v1（`< v0.3.0`）旧数据库，请先经不可变历史版本 `v0.8.0` 完成切换后再升级 `v2.0`。
+- 历史功能提醒：项目理解/复盘（原 Scout）与通用工程评审（原 Engineering Contract Review）已在 v2.0 退役，不再占用技能槽位。
