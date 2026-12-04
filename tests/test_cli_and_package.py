@@ -112,14 +112,22 @@ class CliAndPackageV3Tests(unittest.TestCase):
     def test_windows_skill_install_preserves_parent_inherited_acls(self) -> None:
         skills_root = self.root / "win-skills"
         skills_root.mkdir()
+        subprocess.run(
+            ["icacls", str(skills_root), "/grant", "*S-1-5-32-545:(OI)(CI)(RX)"],
+            check=True,
+            capture_output=True,
+        )
         install_skill(root=skills_root)
         icacls = subprocess.run(
             ["icacls", str(skills_root / SKILL_NAME / "SKILL.md")],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         self.assertIn("(I)", icacls.stdout)
+        self.assertNotIn("OWNER RIGHTS:(OI)(CI)(F)", icacls.stdout)
 
 
 if __name__ == "__main__":
