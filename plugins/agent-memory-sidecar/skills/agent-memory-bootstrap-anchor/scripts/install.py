@@ -134,6 +134,8 @@ def resolve_release(*, output: Path, repository: str = DEFAULT_REPO, version: st
                 wheel_names.append(name)
         _require(len(wheel_names) == 1, "wheel_missing")
         wheel_name = wheel_names[0]
+        expected_ver = tag[1:] if tag.startswith("v") else tag
+        _require(wheel_name.startswith(f"agent_memory_sidecar-{expected_ver}-"), "wheel_version_mismatch")
         return {"contract_version": CONTRACT, "status": "verified", "repository": repository, "tag": tag, "commit": tag_commit, "output_dir": str(out), "wheel": str(verified_paths[wheel_name]), "wheel_sha256": verified_files[wheel_name]}
     except Exception:
         shutil.rmtree(out, ignore_errors=True)

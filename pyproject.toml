@@ -1,7 +1,7 @@
 [project]
 name = "agent-memory-sidecar"
-version = "3.0.0"
-description = "Four-host collaboration-rule publisher, workspace session retrospection router, and global instruction synchronizer."
+version = "4.0.0"
+description = "Four-host collaboration-rule publisher, cross-worktree session retrospection router, and global instruction synchronizer."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -33,5 +33,17 @@ agent-memory = "agent_memory_sidecar.cli:main"
 requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = [
+  "agent_memory_sidecar",
+  "agent_memory_sidecar._skill_bundle",
+  "agent_memory_sidecar._skill_bundle.agents",
+]
+
+[tool.setuptools.package-dir]
+"" = "src"
+"agent_memory_sidecar._skill_bundle" = "skills/lly-memory"
+
+[tool.setuptools.package-data]
+"agent_memory_sidecar._skill_bundle" = ["SKILL.md"]
+"agent_memory_sidecar._skill_bundle.agents" = ["openai.yaml"]
