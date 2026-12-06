@@ -3,7 +3,7 @@ name: agent-memory-bootstrap-anchor
 description: Cold-start installer verifying an immutable Agent Memory GitHub Release before installing Core and the shared four-host lly-memory Skill, or running global instruction sync when the user says “同步并部署本机 Agent Memory”. Not for daily coding or rule tasks (use lly-memory).
 ---
 
-# Agent Memory Thin Cold-Start Anchor (v3)
+# Agent Memory Thin Cold-Start Anchor (v4)
 
 Single-source cold-start entry for fresh workstations. Once `agent-memory setup --apply` completes, daily usage runs through the shared four-host `lly-memory` Skill (`~/.agents/skills/lly-memory` + `~/.claude/skills/lly-memory`), with zero per-turn hooks or SQLite state.
 

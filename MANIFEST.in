@@ -2,12 +2,12 @@ include LICENSE
 include README.md
 include pyproject.toml
 recursive-include src/agent_memory_sidecar *.py
+recursive-include skills/lly-memory SKILL.md openai.yaml
 prune .agents
 prune .github
 prune docs
 prune plugins
 prune scripts
-prune skills
 prune specs
 prune templates
 prune tests

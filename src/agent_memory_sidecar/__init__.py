@@ -1,5 +1,4 @@
-"""Authorized collaboration-rule publisher and four-host global instruction sync."""
+"""Agent Memory Sidecar v4: four-host collaboration-rule publisher, session router, and instruction sync."""
 
 __all__ = ["__version__"]
-
-__version__ = "3.0.0"
+__version__ = "4.0.0"

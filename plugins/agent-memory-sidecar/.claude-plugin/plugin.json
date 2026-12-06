@@ -1,7 +1,7 @@
 {
   "name": "agent-memory-sidecar",
-  "version": "3.0.0",
-  "description": "Single-source thin cold-start anchor for Agent Memory v3.",
+  "version": "4.0.0",
+  "description": "Single-source thin cold-start anchor for Agent Memory v4.",
   "author": {"name": "IIyaqoo", "url": "https://github.com/IIyaqoo"},
   "repository": "https://github.com/lly-personal/agent-memory-sidecar",
   "skills": "./skills/"

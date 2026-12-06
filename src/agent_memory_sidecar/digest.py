@@ -1,0 +1,579 @@
+"""Workspace-bounded, worktree-aware, boilerplate-stripped four-host session retrospection digest."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from typing import Any
+
+from agent_memory_sidecar.fs_safe import (
+    default_claude_home,
+    default_codex_home,
+    default_pi_agent_dir,
+    default_state_dir,
+    redact_secrets,
+)
+from agent_memory_sidecar.sync import load_sync_state
+
+EXCERPT_LIMIT = 320
+T3_BLOCK_RE = re.compile(r"<t3_code_instructions>.*?</t3_code_instructions>", re.DOTALL | re.IGNORECASE)
+RUNTIME_BLOCK_RE = re.compile(r"<runtime_info>.*?</runtime_info>", re.DOTALL | re.IGNORECASE)
+META_BLOCK_RE = re.compile(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", re.DOTALL | re.IGNORECASE)
+T3_DELEGATE_PREFIX_RE = re.compile(r"^\[T3 Code:[^\]]+\]\s*", re.IGNORECASE)
+USER_REQ_RE = re.compile(r"<user_request>(.*?)</user_request>", re.DOTALL | re.IGNORECASE)
+SKILL_DUMP_RE = re.compile(r"(?im)^Base directory for this skill:.*?(?:\n\n|\Z)", re.DOTALL)
+WS_HEADER_RE = re.compile(r"(?:Command Working Directory:|Active Workspaces:\s*-\s*)([^\n\r]+)")
+
+
+def _norm_path(raw: str | Path) -> str:
+    try:
+        resolved = str(Path(raw).expanduser().resolve())
+    except OSError:
+        resolved = str(raw)
+    resolved = resolved.replace("\\", "/").rstrip("/")
+    return resolved.casefold() if os.name == "nt" else resolved
+
+
+def _resolve_workspace_roots(workspace: Path) -> tuple[set[str], str | None]:
+    """Resolve canonical workspace path, its Git common dir, and all Git worktrees sharing it."""
+    roots = {_norm_path(workspace)}
+    common_dir_norm: str | None = None
+    try:
+        common = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        if common.returncode == 0 and common.stdout.strip():
+            common_path = Path(common.stdout.strip())
+            if not common_path.is_absolute():
+                common_path = (workspace / common_path).resolve()
+            else:
+                common_path = common_path.resolve()
+            common_dir_norm = _norm_path(common_path)
+            if common_path.name == ".git":
+                roots.add(_norm_path(common_path.parent))
+
+        wt = subprocess.run(
+            ["git", "-C", str(workspace), "worktree", "list", "--porcelain"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        if wt.returncode == 0:
+            for line in wt.stdout.splitlines():
+                if line.startswith("worktree "):
+                    roots.add(_norm_path(line[len("worktree ") :].strip()))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return roots, common_dir_norm
+
+
+def _is_abs_path_str(raw: str) -> bool:
+    s = raw.strip()
+    if not s or "\n" in s or "\r" in s:
+        return False
+    return s.startswith("/") or bool(re.match(r"^[A-Za-z]:[\\/]", s))
+
+
+def _git_common_dir_for_path(path_str: str) -> str | None:
+    """Resolve nearest enclosing Git repository's common-dir for an existing path, if any."""
+    try:
+        cur = Path(path_str).expanduser()
+        probe = cur if cur.is_dir() else cur.parent
+        for _ in range(32):
+            dot_git = probe / ".git"
+            if dot_git.is_dir():
+                return _norm_path(dot_git)
+            if dot_git.is_file():
+                txt = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+                if txt.startswith("gitdir:"):
+                    gd = Path(txt[len("gitdir:") :].strip())
+                    if not gd.is_absolute():
+                        gd = (probe / gd).resolve()
+                    cd_file = gd / "commondir"
+                    if cd_file.is_file():
+                        return _norm_path((gd / cd_file.read_text(encoding="utf-8", errors="replace").strip()).resolve())
+                    return _norm_path(gd)
+            if probe == probe.parent:
+                break
+            probe = probe.parent
+    except OSError:
+        return None
+    return None
+
+
+def _path_matches_roots(candidate: str | None, roots: set[str], common_dir_norm: str | None = None) -> bool:
+    if not candidate or not _is_abs_path_str(candidate):
+        return False
+    norm = _norm_path(candidate)
+    # Reject independent nested Git repositories whose common-dir differs from the target workspace!
+    cand_common = _git_common_dir_for_path(candidate) if common_dir_norm else None
+    if common_dir_norm and cand_common is not None:
+        return cand_common == common_dir_norm
+    for root in roots:
+        if norm == root or norm.startswith(root + "/"):
+            return True
+    return False
+
+
+def _safe_mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _clean_excerpt(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
+    if not text:
+        return ""
+    m = USER_REQ_RE.search(text)
+    cleaned = m.group(1) if m else text
+    cleaned = T3_BLOCK_RE.sub(" ", cleaned)
+    cleaned = RUNTIME_BLOCK_RE.sub(" ", cleaned)
+    cleaned = META_BLOCK_RE.sub(" ", cleaned)
+    cleaned = SKILL_DUMP_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"</?USER_REQUEST>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = T3_DELEGATE_PREFIX_RE.sub("", cleaned.strip())
+    cleaned = redact_secrets(" ".join(cleaned.split()))
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1].rstrip() + "…"
+
+
+def _extract_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") in (None, "text", "input_text", "output_text"):
+                txt = item.get("text") or item.get("content") or ""
+                if isinstance(txt, str):
+                    parts.append(txt)
+        return "\n".join(parts)
+    if isinstance(value, dict):
+        return _extract_text(value.get("text") or value.get("content") or "")
+    return ""
+
+
+def _mtime_iso(path: Path) -> str:
+    return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
+
+
+def _encode_pi_dir(path_str: str) -> str:
+    trimmed = path_str.strip("/").replace(":", "").replace("/", "-").replace("\\", "-")
+    return f"--{trimmed}--"
+
+
+def _encode_claude_dir(path_str: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9-]", "-", path_str)
+    return cleaned
+
+
+def _scan_codex(roots: set[str], common_dir: str | None, cutoff_ts: float, limit: int, codex_home: Path) -> list[dict[str, Any]]:
+    sessions_dir = codex_home / "sessions"
+    if not sessions_dir.is_dir():
+        return []
+    candidates: list[tuple[float, Path]] = []
+    for p in sessions_dir.rglob("*.jsonl"):
+        mt = _safe_mtime(p)
+        if mt is not None and mt >= cutoff_ts:
+            candidates.append((mt, p))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+
+    results: list[dict[str, Any]] = []
+    for _, path in candidates:
+        if len(results) >= limit:
+            break
+        cwd: str | None = None
+        user_msgs: list[str] = []
+        assistant_msgs: list[str] = []
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                for raw in fh:
+                    if not raw.strip():
+                        continue
+                    try:
+                        obj = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    etype = obj.get("type")
+                    payload = obj.get("payload") or {}
+                    if etype == "session_meta" and isinstance(payload, dict) and not cwd:
+                        cwd = payload.get("cwd")
+                        if cwd and not _path_matches_roots(cwd, roots, common_dir):
+                            break
+                    elif etype == "response_item" and isinstance(payload, dict):
+                        role = payload.get("role")
+                        text = _clean_excerpt(_extract_text(payload.get("content")))
+                        if role == "user" and text:
+                            user_msgs.append(text)
+                        elif role == "assistant" and text:
+                            assistant_msgs.append(text)
+                    elif etype == "event_msg" and isinstance(payload, dict):
+                        if payload.get("type") == "user_message":
+                            text = _clean_excerpt(str(payload.get("message") or ""))
+                            if text:
+                                user_msgs.append(text)
+                        elif payload.get("type") == "agent_message":
+                            text = _clean_excerpt(str(payload.get("message") or ""))
+                            if text:
+                                assistant_msgs.append(text)
+        except OSError:
+            continue
+        if cwd and _path_matches_roots(cwd, roots, common_dir) and (user_msgs or assistant_msgs):
+            results.append({
+                "host": "codex",
+                "session_id": path.stem,
+                "updated_at": _mtime_iso(path),
+                "cwd": cwd,
+                "first_request": user_msgs[0] if user_msgs else "",
+                "last_outcome": assistant_msgs[-1] if assistant_msgs else "",
+                "turns": len(user_msgs),
+            })
+    return results
+
+
+def _scan_pi(roots: set[str], common_dir: str | None, cutoff_ts: float, limit: int, pi_dir: Path) -> list[dict[str, Any]]:
+    sessions_root = pi_dir / "sessions"
+    if not sessions_root.is_dir():
+        return []
+    # Workspace-first directory filter (exact match against canonical repo + worktree roots).
+    encoded_targets = {_encode_pi_dir(r).casefold() for r in roots}
+    matched_files: list[tuple[float, Path]] = []
+    for folder in sessions_root.iterdir():
+        if not folder.is_dir():
+            continue
+        if folder.name.casefold() in encoded_targets:
+            for p in folder.glob("*.jsonl"):
+                mt = _safe_mtime(p)
+                if mt is not None and mt >= cutoff_ts:
+                    matched_files.append((mt, p))
+    matched_files.sort(key=lambda item: item[0], reverse=True)
+
+    results: list[dict[str, Any]] = []
+    for _, path in matched_files:
+        if len(results) >= limit:
+            break
+        nodes: dict[str, dict[str, Any]] = {}
+        last_id: str | None = None
+        cwd: str | None = None
+        try:
+            raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for raw in raw_lines:
+            if not raw.strip():
+                continue
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("type") == "session" and not cwd:
+                cwd = obj.get("cwd")
+            nid = obj.get("id")
+            if isinstance(nid, str):
+                nodes[nid] = obj
+                last_id = nid
+        if cwd and not _path_matches_roots(cwd, roots, common_dir):
+            continue
+        # Walk active /tree leaf -> root via parentId so abandoned branches are excluded.
+        chain: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        cur = last_id
+        while cur and cur in nodes and cur not in seen:
+            seen.add(cur)
+            chain.append(nodes[cur])
+            parent = nodes[cur].get("parentId")
+            cur = parent if isinstance(parent, str) else None
+        chain.reverse()
+
+        user_msgs: list[str] = []
+        assistant_msgs: list[str] = []
+        for node in chain:
+            msg = node.get("message")
+            if not isinstance(msg, dict):
+                continue
+            role = msg.get("role")
+            text = _clean_excerpt(_extract_text(msg.get("content")))
+            if role == "user" and text:
+                user_msgs.append(text)
+            elif role == "assistant" and text:
+                assistant_msgs.append(text)
+        if user_msgs or assistant_msgs:
+            results.append({
+                "host": "pi",
+                "session_id": path.stem,
+                "updated_at": _mtime_iso(path),
+                "cwd": cwd or "",
+                "first_request": user_msgs[0] if user_msgs else "",
+                "last_outcome": assistant_msgs[-1] if assistant_msgs else "",
+                "turns": len(user_msgs),
+            })
+    return results
+
+
+def _scan_claude(roots: set[str], common_dir: str | None, cutoff_ts: float, limit: int, claude_home: Path) -> list[dict[str, Any]]:
+    projects_root = claude_home / "projects"
+    if not projects_root.is_dir():
+        return []
+    encoded_targets = {_encode_claude_dir(r).casefold() for r in roots}
+    matched_files: list[tuple[float, Path]] = []
+    for folder in projects_root.iterdir():
+        if not folder.is_dir():
+            continue
+        # Exact workspace-encoded folder match so sibling prefix repos never crowd out results.
+        if folder.name.casefold() in encoded_targets:
+            for p in folder.glob("*.jsonl"):
+                mt = _safe_mtime(p)
+                if mt is not None and mt >= cutoff_ts:
+                    matched_files.append((mt, p))
+    matched_files.sort(key=lambda item: item[0], reverse=True)
+
+    results: list[dict[str, Any]] = []
+    for _, path in matched_files:
+        if len(results) >= limit:
+            break
+        cwd: str | None = None
+        user_msgs: list[str] = []
+        assistant_msgs: list[str] = []
+        try:
+            for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not raw.strip():
+                    continue
+                try:
+                    obj = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if not cwd and isinstance(obj.get("cwd"), str):
+                    cwd = obj["cwd"]
+                msg = obj.get("message")
+                if not isinstance(msg, dict):
+                    continue
+                role = msg.get("role") or obj.get("type")
+                text = _clean_excerpt(_extract_text(msg.get("content")))
+                if role == "user" and text:
+                    user_msgs.append(text)
+                elif role == "assistant" and text:
+                    assistant_msgs.append(text)
+        except OSError:
+            continue
+        if cwd and not _path_matches_roots(cwd, roots, common_dir):
+            continue
+        if user_msgs or assistant_msgs:
+            results.append({
+                "host": "claude",
+                "session_id": path.stem,
+                "updated_at": _mtime_iso(path),
+                "cwd": cwd or "",
+                "first_request": user_msgs[0] if user_msgs else "",
+                "last_outcome": assistant_msgs[-1] if assistant_msgs else "",
+                "turns": len(user_msgs),
+            })
+    return results
+
+
+def _discover_antigravity_brains(state: dict[str, Any]) -> list[Path]:
+    dirs: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(p: Path) -> None:
+        if p.is_dir():
+            key = _norm_path(p)
+            if key not in seen:
+                seen.add(key)
+                dirs.append(p)
+
+    enrolled = (state.get("targets") or {}).get("antigravity")
+    if enrolled:
+        base = Path(enrolled).expanduser()
+        _add(base / "antigravity-acp" / "brain")
+        _add(base / "brain")
+    t3_root = Path.home() / ".t3" / "userdata" / "providers" / "antigravity"
+    if t3_root.is_dir():
+        for child in t3_root.iterdir():
+            _add(child / "antigravity-acp" / "brain")
+    _add(Path.home() / ".gemini" / "antigravity-cli" / "brain")
+    _add(Path.home() / ".gemini" / "antigravity" / "brain")
+    return dirs
+
+
+def _scan_antigravity(
+    roots: set[str],
+    common_dir: str | None,
+    cutoff_ts: float,
+    limit: int,
+    brain_dirs: list[Path],
+) -> list[dict[str, Any]]:
+    transcripts: list[tuple[float, Path]] = []
+    for bdir in brain_dirs:
+        for tr in bdir.glob("*/.system_generated/logs/transcript.jsonl"):
+            mt = _safe_mtime(tr)
+            if mt is not None and mt >= cutoff_ts:
+                transcripts.append((mt, tr))
+    transcripts.sort(key=lambda item: item[0], reverse=True)
+
+    results: list[dict[str, Any]] = []
+    for _, tr in transcripts:
+        if len(results) >= limit:
+            break
+        full_tr = tr.with_name("transcript_full.jsonl")
+        header_ws: str | None = None
+        tool_ws: str | None = None
+        user_msgs: list[str] = []
+        assistant_msgs: list[str] = []
+        first_user_truncated = False
+
+        try:
+            lines = tr.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+
+        # Check authoritative workspace header in transcript_full.jsonl line 0 first so sessions from another project never bleed via a read tool_call.
+        full_first_content: str | None = None
+        if full_tr.is_file():
+            try:
+                with full_tr.open("r", encoding="utf-8", errors="replace") as fh:
+                    first_line = fh.readline()
+                if first_line.strip():
+                    fobj = json.loads(first_line)
+                    full_first_content = str(fobj.get("content") or "")
+                    m = WS_HEADER_RE.search(full_first_content)
+                    if m:
+                        header_ws = m.group(1).strip()
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        if header_ws is not None and not _path_matches_roots(header_ws, roots, common_dir):
+            continue
+
+        for raw in lines:
+            if not raw.strip():
+                continue
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            otype = obj.get("type")
+            content = obj.get("content")
+
+            if header_ws is None and isinstance(content, str):
+                m = WS_HEADER_RE.search(content)
+                if m:
+                    header_ws = m.group(1).strip()
+                    if not _path_matches_roots(header_ws, roots, common_dir):
+                        break
+            if header_ws is None and tool_ws is None and isinstance(obj.get("tool_calls"), list):
+                for tc in obj["tool_calls"]:
+                    args = tc.get("args") if isinstance(tc, dict) else None
+                    if isinstance(args, dict):
+                        for key in ("Path", "TargetFile", "DirectoryPath", "Cwd", "cwd", "path"):
+                            val = args.get(key)
+                            if isinstance(val, str):
+                                clean_v = val.strip().strip('"').strip("'")
+                                if _path_matches_roots(clean_v, roots, common_dir):
+                                    tool_ws = clean_v
+                                    break
+                    if tool_ws:
+                        break
+
+            if otype == "USER_INPUT" and obj.get("source") in (None, "USER_EXPLICIT"):
+                if not user_msgs and "content" in (obj.get("truncated_fields") or []) and full_first_content is not None:
+                    first_user_truncated = True
+                elif isinstance(content, str):
+                    cleaned = _clean_excerpt(content)
+                    if cleaned:
+                        user_msgs.append(cleaned)
+            elif otype == "PLANNER_RESPONSE":
+                resp = obj.get("response") or obj.get("content") or obj.get("text")
+                text = _clean_excerpt(_extract_text(resp)) if resp else ""
+                if text:
+                    assistant_msgs.append(text)
+
+        if header_ws is not None and not _path_matches_roots(header_ws, roots, common_dir):
+            continue
+        matched_workspace = header_ws if (header_ws is not None and _path_matches_roots(header_ws, roots, common_dir)) else tool_ws
+        if matched_workspace is None:
+            continue
+
+        if first_user_truncated and full_first_content is not None:
+            cleaned = _clean_excerpt(full_first_content)
+            if cleaned:
+                user_msgs.insert(0, cleaned)
+
+        if user_msgs or assistant_msgs:
+            results.append({
+                "host": "antigravity",
+                "session_id": tr.parents[2].name,
+                "updated_at": _mtime_iso(tr),
+                "cwd": matched_workspace,
+                "first_request": user_msgs[0] if user_msgs else "",
+                "last_outcome": assistant_msgs[-1] if assistant_msgs else "",
+                "turns": max(1, len(user_msgs)),
+            })
+    return results
+
+
+def build_session_digest(
+    *,
+    workspace: Path | None = None,
+    host: str = "all",
+    days: int = 14,
+    limit: int = 10,
+    state_dir: Path | None = None,
+    codex_home: Path | None = None,
+    pi_agent_dir: Path | None = None,
+    claude_home: Path | None = None,
+    antigravity_brain_dirs: list[Path] | None = None,
+) -> dict[str, Any]:
+    ws = (workspace or Path.cwd()).expanduser().resolve()
+    roots, common_dir = _resolve_workspace_roots(ws)
+    cutoff_ts = (datetime.now(timezone.utc) - timedelta(days=max(1, min(90, days)))).timestamp()
+    cap = max(1, min(30, limit))
+    state = load_sync_state(default_state_dir(state_dir))
+
+    selected = {"codex", "pi", "claude", "antigravity"} if host == "all" else {host}
+    items: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+
+    if "codex" in selected:
+        found = _scan_codex(roots, common_dir, cutoff_ts, cap, default_codex_home(codex_home))
+        counts["codex"] = len(found)
+        items.extend(found)
+    if "pi" in selected:
+        found = _scan_pi(roots, common_dir, cutoff_ts, cap, default_pi_agent_dir(pi_agent_dir))
+        counts["pi"] = len(found)
+        items.extend(found)
+    if "claude" in selected:
+        found = _scan_claude(roots, common_dir, cutoff_ts, cap, default_claude_home(claude_home))
+        counts["claude"] = len(found)
+        items.extend(found)
+    if "antigravity" in selected:
+        brains = antigravity_brain_dirs if antigravity_brain_dirs is not None else _discover_antigravity_brains(state)
+        found = _scan_antigravity(roots, common_dir, cutoff_ts, cap, brains)
+        counts["antigravity"] = len(found)
+        items.extend(found)
+
+    items.sort(key=lambda s: s["updated_at"], reverse=True)
+    items = items[:cap]
+
+    return {
+        "workspace": str(ws),
+        "matched_roots": sorted(roots),
+        "days": days,
+        "host_counts": counts,
+        "sessions": items,
+        "t3_mcp_hint": "Inside T3 Code, pair this digest with native t3_thread_search / t3_thread_list + t3_thread_read; never read statev2.sqlite directly.",
+    }

@@ -1,36 +1,28 @@
-# Agent Memory Public Distribution v1 (v3.0 Isomorphic Lane)
+# Agent Memory Public Distribution v1 (v4.0 Slimmed Immutable Lane)
 
 Status: Accepted
 Owner: project_docs
-Updated at: 2026-12-04
+Updated at: 2026-12-07
 
 ## Product boundary
 
-Public distribution has two explicit artifacts built from clean, tagged public `main`:
+Public releases built from clean, tagged public `main` ship minimal, verifiable artifacts:
 
-1. `agent-memory-sidecar` wheel and sdist contain Core only: the pure-stdlib Python package and CLI (`agent-memory`).
-2. `agent-memory-portable-<version>.zip` contains the Core wheel/sdist, the shared four-host `skills/lly-memory/` Skill, the single-source thin cold-start Anchor (`plugins/agent-memory-sidecar/`), native cold-start discovery manifests (`.agents/plugins/marketplace.json`, `.claude-plugin/marketplace.json`, `package.json`), active public specifications, `COMPATIBILITY.md`, `LICENSE`, and the commit-bound `source-manifest.json`.
+1. `agent_memory_sidecar-<version>-py3-none-any.whl` and `agent_memory_sidecar-<version>.tar.gz` — pure-stdlib Core CLI plus the single-source `skills/lly-memory/` skill bundled directly via `pyproject.toml`.
+2. `release-manifest.json` (`agent_memory_public_release_manifest_v1`) and `SHA256SUMS` — commit-bound SHA-256 verification metadata with GitHub Actions build provenance attestation.
 
-Private Owner contents, runtime state files, Host Profiles, credentials, and local host paths are never inputs to either artifact.
-
-## Source manifest
-
-`agent_memory_source_manifest_v1` has exact top-level fields `contract_version`, `distribution`, `sidecar`, `canonical_owner` (`null` in public releases). Each source object has `remote`, `ref`, and full 40-hex `commit`.
+Private Owner contents, runtime state files, credentials, and local host paths are never inputs to release artifacts.
 
 ## Release verification and immutable promotion
 
-`scripts/build_release_artifacts.py` requires clean `HEAD`, tracked `PUBLIC_AUTHORITY.json` (`public_active` with `v0.3.0` as ancestor), matching `pyproject.toml` / `__init__.py` / plugin manifest / `COMPATIBILITY.md` / `CHANGELOG.md` versions, reproducible wheel/sdist builds, clean venv wheel/sdist and `-B -S` installed-Skill smoke checks, portable archive verification, SPDX SBOM, `release-manifest.json`, and `SHA256SUMS`. Only `public_export_blocked` or `public_artifact_verified` states are emitted by the builder.
+`scripts/build_release_artifacts.py` requires clean `HEAD`, matching versions across `pyproject.toml`, `__init__.py`, `skills/lly-memory/SKILL.md`, plugin manifests, `COMPATIBILITY.md`, `CHANGELOG.md`, and `README.md`, builds the wheel and sdist, verifies both wheel install and self-contained `python -B -S` installed-skill execution inside a clean temp venv, and writes `release-manifest.json` and `SHA256SUMS`.
 
-Tag CI stops at a verified attested draft. `scripts/publish_release.py` (`download-draft` -> `inspect` -> `apply`) is the sole `draft -> immutable` promotion transition ([release-promotion-v1.md](release-promotion-v1.md)).
+Tag CI (`.github/workflows/release-artifacts.yml`) creates an attested Draft Release on GitHub; after verifying assets, the maintainer publishes the immutable release (`gh release edit <tag> --draft=false`).
 
 ## Single-source thin cold-start anchor
 
-`plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/` is the cold-start skill exposed uniformly for fresh machines. Its `scripts/install.py` (`<=200` lines, stdlib only) verifies the immutable GitHub Release (`isDraft=false`, `isImmutable=true`, tag/commit, `SHA256SUMS`, `release-manifest.json`, and wheel SHA-256) before installing Core and running `agent-memory setup --apply` (which installs the daily four-host `lly-memory` Skill into `~/.agents/skills/lly-memory` and `~/.claude/skills/lly-memory`). It fails closed (`release_resolution_blocked`) rather than falling back to floating branches or unverified local paths.
-
-## Compatibility
-
-`release-manifest.json` records `versions: {core, plugin}` matching `COMPATIBILITY.md`. Retired `bootstrap` and `scout` components remain on immutable `v0.8.0`.
+`plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py` (`<=200` lines, stdlib only) verifies the immutable GitHub Release (`isDraft=false`, `isImmutable=true`, tag/commit, `SHA256SUMS`, `release-manifest.json`, and wheel SHA-256) before installing the wheel and running `agent-memory setup --apply`.
 
 ## Evidence and gates
 
-`public_export_blocked -> public_artifact_verified -> public_install_verified -> public_published -> public_active` remain strictly separated facts; no lower state proves a higher state or natural user adoption.
+`public_export_blocked -> public_artifact_verified -> public_install_verified -> public_published -> public_active` remain strictly separated facts; no lower state proves natural user adoption.
