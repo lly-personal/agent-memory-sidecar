@@ -2,6 +2,12 @@
 
 All notable user-visible changes are recorded here. Starting in `v2.0.0`, this project ships two versioned components (`Core` and `Plugin`); retired `Bootstrap` and `Scout` remain on immutable `v0.8.0`.
 
+## 4.0.1 (2026-12-07)
+
+- **Windows read-only legacy cache pruning fix**: clear read-only attributes on non-symlink entries in `setup_workstation(..., prune_legacy_cache=True)` so retiring v3 `sources/` directories containing Git `.git/objects/pack/*.idx` files succeeds cleanly on Windows (`setup.py`, `tests/test_v4_core.py`).
+- **Four-host skill catalog budget slimming**: trim `skills/lly-memory/SKILL.md` frontmatter `description` from `533 B` to `121 B` to prevent Antigravity `<skills>` context-budget eviction while retaining all four activation intents and zero-overhead silence boundaries.
+- Components: Core 4.0.1, Plugin 4.0.1.
+
 ## 4.0.0 (2026-12-07)
 
 - **Deep same-UID ablation & core convergence ([ADR 0087](docs/decisions/0087-v4-same-uid-ablation-and-low-friction-convergence.zh.md), superseding [ADR 0086](docs/decisions/0086-v3-four-host-isomorphic-convergence.zh.md))**: consolidate 17 Core modules and release ceremony scripts down to 6 lean stdlib modules (`fs_safe.py`, `rules.py`, `sync.py`, `digest.py`, `setup.py`, `cli.py`) plus slimmed release tooling (`~70%` non-test LOC reduction). Retire Win32 `ctypes` SDDL ACL plumbing, dual directory WALs (`rule_journal.py`), per-path lock pools (`locks/`), proliferating `sources/` sync clones, pre-v3 SQLite migration shims (anchored on immutable `v3.0.0`), duplicate `SKILL.md` Python string copies (`skill.py`), `publish_release.py`, and `verify_release_sandbox.py`, while preserving atomic `fsync` + `os.replace`, `lstat` symlink/reparse rejection, single-file exclusive locking, `os.mkdir()` Windows ACL inheritance, 3-state hash drift guards, `1,024 B` / `8,192 B` rule budgets, Antigravity `<= 24,000 B` two-file splits, `AGENTS.override.md` shadowing checks, and secret redaction.
