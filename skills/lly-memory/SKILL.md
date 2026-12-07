@@ -1,8 +1,8 @@
 ---
 name: lly-memory
-description: "Four-host on-demand collaboration memory router and bounded AGENTS.md rule publisher across Codex, Antigravity/T3, Pi, and Claude Code. Activate ONLY when the user explicitly asks to: (1) retrospect recent sessions and distill reusable lessons/anti-patterns to their canonical owners, (2) audit AGENTS.md rules for bloat/overlap/headroom, (3) map an unfamiliar repository's core flow and boundaries, or (4) list, plan, apply, consolidate, revoke, or sync collaboration rules. Stay completely silent on ordinary coding or Git tasks."
+description: "On-demand session retrospection, AGENTS.md rule governance/audit/sync, and repo mapping; silent on ordinary coding tasks."
 metadata:
-  version: 4.0.0
+  version: 4.0.1
 ---
 
 # Agent Memory (`lly-memory`)

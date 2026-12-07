@@ -58,7 +58,7 @@ JSON responses use `agent_memory_result_v1` (`0` = success/noop, `1` = error). O
 Install the Core wheel directly from the immutable `v4.0.0` GitHub Release (verify `SHA256SUMS` first):
 
 ```powershell
-python -m pip install .\agent_memory_sidecar-4.0.0-py3-none-any.whl
+python -m pip install .\agent_memory_sidecar-4.0.1-py3-none-any.whl
 agent-memory setup --apply --global-rules-source <canonical-repo>
 agent-memory doctor --format human
 ```
@@ -66,21 +66,21 @@ agent-memory doctor --format human
 Or use the single-source thin cold-start installer:
 
 ```powershell
-python -B plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py bootstrap --version v4.0.0 --apply
+python -B plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/scripts/install.py bootstrap --version v4.0.1 --apply
 ```
 
 ### 2. Optional cold-start thin anchor manifests
 
 ```powershell
 # Codex
-codex plugin marketplace add lly-personal/agent-memory-sidecar --ref v4.0.0
+codex plugin marketplace add lly-personal/agent-memory-sidecar --ref v4.0.1
 codex plugin add agent-memory-sidecar@agent-memory
 
 # Pi
-pi install git:github.com/lly-personal/agent-memory-sidecar@v4.0.0
+pi install git:github.com/lly-personal/agent-memory-sidecar@v4.0.1
 
 # Claude Code
-claude plugin marketplace add https://github.com/lly-personal/agent-memory-sidecar.git#v4.0.0
+claude plugin marketplace add https://github.com/lly-personal/agent-memory-sidecar.git#v4.0.1
 claude plugin install agent-memory-sidecar@agent-memory --scope user
 ```
 

@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
+import sys
 from typing import Any
 
 from agent_memory_sidecar import __version__
@@ -112,6 +114,19 @@ def install_skill(*, root: Path, source_dir: Path | None = None) -> dict[str, An
     return {"skill_dir": str(target_dir), "version": __version__, "files": file_hashes}
 
 
+def _rmtree_readonly(path: Path) -> None:
+    def _clear_ro(func: Any, target: str, _exc: Any) -> None:
+        p = Path(target)
+        if not is_symlink_or_reparse(p):
+            os.chmod(p, stat.S_IMODE(p.lstat().st_mode) | stat.S_IWUSR)
+        func(target)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_ro)
+    else:
+        shutil.rmtree(path, onerror=_clear_ro)
+
+
 def setup_workstation(
     *,
     apply: bool = False,
@@ -173,7 +188,7 @@ def setup_workstation(
         if prune_legacy_cache:
             for d in (s_dir / "locks", s_dir / "sources", s_dir / "transactions"):
                 if d.is_dir() and not is_symlink_or_reparse(d):
-                    shutil.rmtree(d)
+                    _rmtree_readonly(d)
                     pruned.append(str(d))
 
     return {

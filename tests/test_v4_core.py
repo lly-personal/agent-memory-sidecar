@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -612,6 +613,9 @@ class SetupDoctorAndCliTests(unittest.TestCase):
             (state / "locks").mkdir(parents=True)
             (state / "locks" / "stale.lock").write_bytes(b"")
             (state / "sources" / "old").mkdir(parents=True)
+            ro_pack = state / "sources" / "old" / "pack.idx"
+            ro_pack.write_bytes(b"pack")
+            os.chmod(ro_pack, stat.S_IREAD)
             skills_root = root / "skills"
 
             res = setup_workstation(
