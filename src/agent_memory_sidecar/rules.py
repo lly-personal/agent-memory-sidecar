@@ -616,7 +616,8 @@ def apply_rule(
 
 
 def _token_set(text: str) -> set[str]:
-    return {tok for tok in re.findall(r"[a-z0-9_]{3,}|[\u4e00-\u9fff]{2}", text.lower())}
+    low = text.lower()
+    return set(re.findall(r"[a-z0-9_]{3,}", low)) | set(re.findall(r"(?=([\u4e00-\u9fff]{2}))", low))
 
 
 def audit_rules(

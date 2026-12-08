@@ -2,6 +2,11 @@
 
 All notable user-visible changes are recorded here. Starting in `v2.0.0`, this project ships two versioned components (`Core` and `Plugin`); retired `Bootstrap` and `Scout` remain on immutable `v0.8.0`.
 
+## 4.0.2 (2026-12-09)
+
+- **True `PYTHONPATH` isolation (`-B -E -S`) & Charter weight / CJK overlap audit**: update `skills/lly-memory/SKILL.md` invocations from `-B -S` to `-B -E -S` so external `PYTHON*` environment variables (including `PYTHONPATH`) are genuinely ignored; surface `charter <N> B · total <M> B` in `agent-memory audit --format human` and use shift-invariant overlapping CJK bigrams in `_token_set` so Charter-vs-rule and rule-pair semantic overlaps are detected accurately (`rules.py`, `cli.py`, `tests/test_v4_core.py`).
+- Components: Core 4.0.2, Plugin 4.0.2.
+
 ## 4.0.1 (2026-12-07)
 
 - **Windows read-only legacy cache pruning fix**: clear read-only attributes on non-symlink entries in `setup_workstation(..., prune_legacy_cache=True)` so retiring v3 `sources/` directories containing Git `.git/objects/pack/*.idx` files succeeds cleanly on Windows (`setup.py`, `tests/test_v4_core.py`).

@@ -1,6 +1,6 @@
 {
   "name": "agent-memory-sidecar",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "description": "Single-source thin cold-start anchor for Agent Memory v4.",
   "author": {
     "name": "IIyaqoo",

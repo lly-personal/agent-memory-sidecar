@@ -41,7 +41,10 @@ def _format_human(operation: str, data: dict[str, Any]) -> str:
             if not rep.get("exists"):
                 lines.append(f"{rep['target']}: missing ({rep['target_file']})")
                 continue
-            lines.append(f"{rep['target']} ({rep['rule_count']} rules · {rep['budget_bar']} · total {rep['total_bytes']:,} B)")
+            lines.append(
+                f"{rep['target']} ({rep['rule_count']} rules · {rep['budget_bar']} · "
+                f"charter {rep['charter_bytes']:,} B · total {rep['total_bytes']:,} B)"
+            )
             if rep.get("antigravity_shards"):
                 s = rep["antigravity_shards"]
                 lines.append(f"  Antigravity shards: 01={s['01-global-charter.md']:,} B, 02={s['02-confirmed-rules.md']:,} B (limit 24,000 B)")

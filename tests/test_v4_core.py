@@ -630,10 +630,14 @@ class SetupDoctorAndCliTests(unittest.TestCase):
 
             entry = skills_root / "lly-memory" / "scripts" / "agent-memory.py"
             self.assertTrue(entry.is_file())
-            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            poison = root / "poison"
+            poison.mkdir(parents=True)
+            (poison / "json.py").write_text("raise RuntimeError('PYTHONPATH leaked')\n", encoding="utf-8")
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(poison)
             env["AGENT_MEMORY_STATE_DIR"] = str(state)
             proc = subprocess.run(
-                [sys.executable, "-B", "-S", str(entry), "rule", "list", "--cwd", str(root)],
+                [sys.executable, "-B", "-E", "-S", str(entry), "rule", "list", "--cwd", str(root)],
                 env=env, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False,
             )
             self.assertEqual(0, proc.returncode, proc.stderr or proc.stdout)

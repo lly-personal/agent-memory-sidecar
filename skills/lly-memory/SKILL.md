@@ -2,7 +2,7 @@
 name: lly-memory
 description: "On-demand session retrospection, AGENTS.md rule governance/audit/sync, and repo mapping; silent on ordinary coding tasks."
 metadata:
-  version: 4.0.1
+  version: 4.0.2
 ---
 
 # Agent Memory (`lly-memory`)
@@ -11,10 +11,10 @@ metadata:
 
 ## Entrypoint
 
-Resolve `<skill-dir>` from the loaded path of this `SKILL.md` and `<python>` from an observed Python 3.11+ interpreter (PowerShell: `& "<python>"`). Run from the active project directory with `-B -S` (no bytecode, no external `PYTHONPATH`):
+Resolve `<skill-dir>` from the loaded path of this `SKILL.md` and `<python>` from an observed Python 3.11+ interpreter (PowerShell: `& "<python>"`). Run from the active project directory with `-B -E -S` (no bytecode, ignore external `PYTHON*` env vars including `PYTHONPATH`, no `site`):
 
 ```text
-"<python>" -B -S "<skill-dir>/scripts/agent-memory.py" <rule|audit|digest|doctor> ...
+"<python>" -B -E -S "<skill-dir>/scripts/agent-memory.py" <rule|audit|digest|doctor> ...
 ```
 
 For cross-workstation four-host global synchronization or workstation setup, run installed `agent-memory sync` / `agent-memory setup`.
@@ -23,8 +23,8 @@ For cross-workstation four-host global synchronization or workstation setup, run
 
 | Intent | Action |
 | :--- | :--- |
-| **1. Retrospect Sessions (`Retro`)** | 1. In T3 Code, pair native `t3_thread_search` / `t3_thread_list` + `t3_thread_read` for current-project threads (never read `statev2.sqlite`).<br>2. Run `"<python>" -B -S "<skill-dir>/scripts/agent-memory.py" digest --workspace "<project-root>" --days 14 --limit 10` (automatically aggregates Git worktrees across Codex, Pi, Claude, and Antigravity and strips template boilerplate/secrets).<br>3. Inspect `rule list` and `audit`, then classify **both effective patterns and falsified anti-patterns** via the **Six-Outcome Owner Router** below before proposing any edit. |
-| **2. Audit Rule Health (`Audit`)** | Run `audit --target all --format human` to inspect budget headroom (`x / 8,192 B` and Antigravity `<= 24 KB` shards), dangling charter references, oversized rules, and overlap candidates. |
+| **1. Retrospect Sessions (`Retro`)** | 1. In T3 Code, pair native `t3_thread_search` / `t3_thread_list` + `t3_thread_read` for current-project threads (never read `statev2.sqlite`).<br>2. Run `"<python>" -B -E -S "<skill-dir>/scripts/agent-memory.py" digest --workspace "<project-root>" --days 14 --limit 10` (automatically aggregates Git worktrees across Codex, Pi, Claude, and Antigravity and strips template boilerplate/secrets).<br>3. Inspect `rule list` and `audit`, then classify **both effective patterns and falsified anti-patterns** via the **Six-Outcome Owner Router** below before proposing any edit. |
+| **2. Audit Rule Health (`Audit`)** | Run `audit --target all --format human` to inspect managed-block headroom (`x / 8,192 B`), Charter & total `AGENTS.md` weight, Antigravity `<= 24 KB` shards, dangling charter references, oversized rules, and Charter-vs-rule / rule-pair overlap candidates. |
 | **3. Map Repository (`Inspect`)** | Read entrypoints (`README.md`, `AGENTS.md`, `docs/specs/` or public interfaces) read-only. Present a concise causal map: **real pain point -> core flow -> physical guardrails & failure boundaries**. |
 | **4. Add / Update / Revoke Rules (`Rule`)** | Follow the **Low-Friction Diff & `8,192 B` Rule Workflow** below. |
 | **5. Sync Global Rules (`Sync`)** | Run `agent-memory sync --dry-run --format human`, review host actions, confirm with the user, then run `agent-memory sync --apply`. |
