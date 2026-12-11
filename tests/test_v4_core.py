@@ -526,23 +526,64 @@ class DigestFourHostRecallTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # 3. Antigravity T3 transcript with truncated line-0 USER_INPUT + transcript_full.jsonl + tool_calls workspace!
+            # 3. Antigravity headerless transcript that only read_file'd repo MUST be workspace_unknown (no cross-repo bleed!)
             ag_brain = root / "ag" / "antigravity-acp" / "brain"
-            logs = ag_brain / "conv-1" / ".system_generated" / "logs"
-            logs.mkdir(parents=True)
-            (logs / "transcript.jsonl").write_text(
+            logs_unk = ag_brain / "conv-unknown" / ".system_generated" / "logs"
+            logs_unk.mkdir(parents=True)
+            (logs_unk / "transcript.jsonl").write_text(
                 "\n".join([
                     json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<t3_code_instructions>long...", "truncated_fields": ["content"]}),
                     json.dumps({"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "read_file", "args": {"Path": f'"{repo.resolve() / "README.md"}"'}}]}),
-                    json.dumps({"type": "PLANNER_RESPONSE", "response": "Antigravity final diagnosis."}),
+                    json.dumps({"type": "PLANNER_RESPONSE", "response": "Cross-repo read only."}),
                 ]) + "\n",
                 encoding="utf-8",
             )
-            (logs / "transcript_full.jsonl").write_text(
+            (logs_unk / "transcript_full.jsonl").write_text(
                 json.dumps({
                     "type": "USER_INPUT",
-                    "content": "<t3_code_instructions>Boilerplate...</t3_code_instructions>\n<user_request>Real Antigravity Request</user_request>",
+                    "content": "<t3_code_instructions>Boilerplate...</t3_code_instructions>\n<user_request>Headerless Foreign Session</user_request>",
                 }) + "\n",
+                encoding="utf-8",
+            )
+
+            # 3b. Antigravity session with authoritative header for repo A + another for repo B (both known repos resolve cleanly!)
+            other_repo = root / "other-repo"
+            _init_git_repo(other_repo)
+            logs_a = ag_brain / "conv-repo-a" / ".system_generated" / "logs"
+            logs_a.mkdir(parents=True)
+            (logs_a / "transcript.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<t3_code_instructions>long...", "truncated_fields": ["content"]}),
+                    json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "不要过拟合和过度防御，遵守第一性原理 $lly-memory $lly-fresh-eyes"}),
+                    json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "？"}),
+                    json.dumps({"type": "PLANNER_RESPONSE", "response": "临时验证脚本 `probe_sync.py` 已物理删除并回读 ABSENT。"}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (logs_a / "transcript_full.jsonl").write_text(
+                json.dumps({
+                    "type": "USER_INPUT",
+                    "content": f"Active Workspaces:\n- {repo.resolve()}\n<t3_code_instructions>Boilerplate...</t3_code_instructions>\n<user_request>Real Antigravity Request</user_request>",
+                }) + "\n",
+                encoding="utf-8",
+            )
+            logs_b = ag_brain / "conv-repo-b" / ".system_generated" / "logs"
+            logs_b.mkdir(parents=True)
+            (logs_b / "transcript.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": f"Command Working Directory: {other_repo.resolve()}\n<user_request>Repo B Task</user_request>"}),
+                    json.dumps({"type": "PLANNER_RESPONSE", "response": "Done B."}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            # 3c. Antigravity blind-review subagent session with authoritative header (filtered by default, included with --include-subagents)
+            logs_sub = ag_brain / "conv-subagent" / ".system_generated" / "logs"
+            logs_sub.mkdir(parents=True)
+            (logs_sub / "transcript.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": f"Command Working Directory: {repo.resolve()}\n<user_request>Act as the review sub-agent. BLIND_RUN_INVALID check.</user_request>"}),
+                    json.dumps({"type": "PLANNER_RESPONSE", "response": "NO_BLOCKER_OBSERVED"}),
+                ]) + "\n",
                 encoding="utf-8",
             )
 
@@ -561,6 +602,19 @@ class DigestFourHostRecallTests(unittest.TestCase):
                     "type": "USER_INPUT",
                     "content": f"Command Working Directory: {repo.resolve()}\n<user_request>Explain architecture</user_request>",
                 }) + "\n",
+                encoding="utf-8",
+            )
+
+            # 4b. Codex injected AGENTS.md wrapper + duplicate response_item/event_msg must NOT pollute first_request!
+            (c_dir / "s2_wrapper.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session_meta", "payload": {"cwd": str(repo)}}),
+                    json.dumps({"type": "response_item", "payload": {"role": "user", "content": "# AGENTS.md instructions for repo\n<INSTRUCTIONS>big charter</INSTRUCTIONS>"}}),
+                    json.dumps({"type": "response_item", "payload": {"role": "user", "content": "<environment_context><cwd>repo</cwd></environment_context>"}}),
+                    json.dumps({"type": "response_item", "payload": {"role": "user", "content": "Actual Codex prompt after wrapper"}}),
+                    json.dumps({"type": "event_msg", "payload": {"type": "user_message", "message": "Actual Codex prompt after wrapper"}}),
+                    json.dumps({"type": "event_msg", "payload": {"type": "agent_message", "message": "Done."}}),
+                ]) + "\n",
                 encoding="utf-8",
             )
 
@@ -592,17 +646,58 @@ class DigestFourHostRecallTests(unittest.TestCase):
                 claude_home=claude_home,
                 antigravity_brain_dirs=[ag_brain],
             )
-            self.assertEqual(1, digest["host_counts"]["codex"])
+            self.assertEqual(2, digest["host_counts"]["codex"])
             self.assertEqual(1, digest["host_counts"]["pi"])
             self.assertEqual(1, digest["host_counts"]["claude"])
             self.assertEqual(2, digest["host_counts"]["antigravity"])
-            by_host = {s["host"]: s for s in digest["sessions"]}
-            self.assertIn("[REDACTED:", by_host["codex"]["first_request"])
+            self.assertEqual(1, digest["antigravity_workspace_unknown"])
+            self.assertEqual(1, digest["filtered_subagents"])
+            codex_reqs = {s["first_request"] for s in digest["sessions"] if s["host"] == "codex"}
+            self.assertTrue(any("[REDACTED:" in r for r in codex_reqs))
+            self.assertIn("Actual Codex prompt after wrapper", codex_reqs)
+            self.assertFalse(any("# AGENTS.md instructions" in r for r in codex_reqs))
+            s2_entry = next(s for s in digest["sessions"] if s["first_request"] == "Actual Codex prompt after wrapper")
+            self.assertEqual(1, s2_entry["turns"])
+            by_host = {s["host"]: s for s in digest["sessions"] if s["host"] in ("pi", "claude")}
             self.assertEqual("Active Pi prompt", by_host["pi"]["first_request"])
             self.assertNotIn("ABANDONED_BRANCH", json.dumps(digest))
             self.assertEqual("Exact Claude request", by_host["claude"]["first_request"])
             ag_reqs = {s["first_request"] for s in digest["sessions"] if s["host"] == "antigravity"}
             self.assertEqual({"Real Antigravity Request", "Explain architecture"}, ag_reqs)
+            self.assertNotIn("Headerless Foreign Session", json.dumps(digest))
+            self.assertNotIn("Repo B Task", json.dumps(digest))
+            fr = digest["friction_signals"]
+            self.assertEqual(1, fr["overfit_or_defense_warnings"])
+            self.assertEqual(1, fr["incantation_turns"])
+            self.assertEqual(1, fr["multi_skill_tag_turns"])
+            self.assertEqual(1, fr["stall_pings"])
+            self.assertEqual(1, fr["temp_script_cleanups"])
+            self.assertIn("probe_sync.py", fr["cleaned_script_names"])
+
+            # Verify repo B also resolves cleanly (not achieving zero-bleed by dropping everything!)
+            digest_b = build_session_digest(
+                workspace=other_repo,
+                host="antigravity",
+                days=30,
+                limit=10,
+                state_dir=root / "state",
+                antigravity_brain_dirs=[ag_brain],
+            )
+            self.assertEqual(1, digest_b["host_counts"]["antigravity"])
+            self.assertEqual("Repo B Task", digest_b["sessions"][0]["first_request"])
+
+            # Verify include_subagents=True restores the filtered blind-review session
+            digest_with_sub = build_session_digest(
+                workspace=repo,
+                host="antigravity",
+                days=30,
+                limit=10,
+                include_subagents=True,
+                state_dir=root / "state",
+                antigravity_brain_dirs=[ag_brain],
+            )
+            self.assertEqual(3, digest_with_sub["host_counts"]["antigravity"])
+            self.assertEqual(0, digest_with_sub["filtered_subagents"])
 
 
 class SetupDoctorAndCliTests(unittest.TestCase):

@@ -1,6 +1,6 @@
 [project]
 name = "agent-memory-sidecar"
-version = "4.0.2"
+version = "4.1.0"
 description = "Four-host collaboration-rule publisher, cross-worktree session retrospection router, and global instruction synchronizer."
 readme = "README.md"
 license = "Apache-2.0"
