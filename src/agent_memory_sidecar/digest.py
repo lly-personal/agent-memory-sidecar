@@ -52,7 +52,12 @@ TEMP_SCRIPT_NAME_RE = re.compile(r"[`']([A-Za-z0-9_./-]+\.(?:py|ps1|mjs|sh))[`']
 
 def _is_injected_wrapper(raw: str) -> bool:
     low = raw.lstrip().lower()
-    return any(low.startswith(prefix) for prefix in CODEX_WRAPPER_PREFIXES)
+    if any(low.startswith(prefix) for prefix in CODEX_WRAPPER_PREFIXES):
+        return True
+    return (
+        low.startswith(("# agents.md instructions\n", "# agents.md instructions\r"))
+        and "<instructions>" in low[:160]
+    )
 
 
 def _is_subagent_or_handoff(cleaned_first: str, raw_first: str = "") -> bool:

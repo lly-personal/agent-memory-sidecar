@@ -2,6 +2,11 @@
 
 All notable user-visible changes are recorded here. Starting in `v2.0.0`, this project ships two versioned components (`Core` and `Plugin`); retired `Bootstrap` and `Scout` remain on immutable `v0.8.0`.
 
+## 4.1.1 (2026-12-11)
+
+- **Legacy bare Codex `AGENTS.md` wrapper stripping**: skip legacy Codex injected `# AGENTS.md instructions\n\n<INSTRUCTIONS>...` blocks (without `for <path>`) in `digest._is_injected_wrapper`, while keeping real user turns starting with `# AGENTS.md instructions\n...` that do not carry `<INSTRUCTIONS>` (`digest.py`, `tests/test_v4_core.py`).
+- Components: Core 4.1.1, Plugin 4.1.1.
+
 ## 4.1.0 (2026-12-11)
 
 - **Authoritative workspace digest isolation, wrapper/subagent filtering & historical `friction_signals`**: stop inferring Antigravity session workspace ownership from `read_file`/`tool_calls` paths (eliminating cross-repo digest bleed; headerless local logs are reported honestly via `antigravity_workspace_unknown`), skip injected Codex `# AGENTS.md instructions for ...` / `<environment_context>` wrappers and deduplicate mirrored `response_item` + `event_msg` turns, filter delegated subagent / blind-review / `Context handoff` transcripts by default (with `--include-subagents` opt-in), and surface read-only historical `friction_signals` (`overfit_or_defense_warnings`, `incantation_turns`, `multi_skill_tag_turns`, `stall_pings`, `temp_script_cleanups`) directly from scanned sessions (`digest.py`, `cli.py`, `tests/test_v4_core.py`).

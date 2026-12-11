@@ -2,7 +2,7 @@
 name: lly-memory
 description: "On-demand session retrospection, AGENTS.md rule governance/audit/sync & repo mapping (复盘/沉淀/规则审查/对齐工程全貌); silent on ordinary coding."
 metadata:
-  version: 4.1.0
+  version: 4.1.1
 ---
 
 # Agent Memory (`lly-memory`)
