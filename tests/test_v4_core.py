@@ -617,6 +617,25 @@ class DigestFourHostRecallTests(unittest.TestCase):
                 ]) + "\n",
                 encoding="utf-8",
             )
+            # 4c. Legacy bare `# AGENTS.md instructions\n\n<INSTRUCTIONS>` wrapper (no `for `) must ALSO be skipped,
+            # while a real user message starting with `# AGENTS.md instructions\n...` WITHOUT `<INSTRUCTIONS>` is kept!
+            (c_dir / "s3_bare_wrapper.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session_meta", "payload": {"cwd": str(repo)}}),
+                    json.dumps({"type": "response_item", "payload": {"role": "user", "content": "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nGlobal charter body\n</INSTRUCTIONS>"}}),
+                    json.dumps({"type": "response_item", "payload": {"role": "user", "content": "Actual Codex prompt after bare wrapper"}}),
+                    json.dumps({"type": "event_msg", "payload": {"type": "agent_message", "message": "Bare done."}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (c_dir / "s4_real_heading.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session_meta", "payload": {"cwd": str(repo)}}),
+                    json.dumps({"type": "response_item", "payload": {"role": "user", "content": "# AGENTS.md instructions\nPlease trim redundant bullets."}}),
+                    json.dumps({"type": "event_msg", "payload": {"type": "agent_message", "message": "Trimmed."}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
 
             # 5. Claude repo with newer sibling prefix folder (-other) must NOT crowd out exact repo!
             claude_home = root / "claude"
@@ -646,7 +665,7 @@ class DigestFourHostRecallTests(unittest.TestCase):
                 claude_home=claude_home,
                 antigravity_brain_dirs=[ag_brain],
             )
-            self.assertEqual(2, digest["host_counts"]["codex"])
+            self.assertEqual(4, digest["host_counts"]["codex"])
             self.assertEqual(1, digest["host_counts"]["pi"])
             self.assertEqual(1, digest["host_counts"]["claude"])
             self.assertEqual(2, digest["host_counts"]["antigravity"])
@@ -655,7 +674,9 @@ class DigestFourHostRecallTests(unittest.TestCase):
             codex_reqs = {s["first_request"] for s in digest["sessions"] if s["host"] == "codex"}
             self.assertTrue(any("[REDACTED:" in r for r in codex_reqs))
             self.assertIn("Actual Codex prompt after wrapper", codex_reqs)
-            self.assertFalse(any("# AGENTS.md instructions" in r for r in codex_reqs))
+            self.assertIn("Actual Codex prompt after bare wrapper", codex_reqs)
+            self.assertIn("# AGENTS.md instructions Please trim redundant bullets.", codex_reqs)
+            self.assertFalse(any("<INSTRUCTIONS>" in r for r in codex_reqs))
             s2_entry = next(s for s in digest["sessions"] if s["first_request"] == "Actual Codex prompt after wrapper")
             self.assertEqual(1, s2_entry["turns"])
             by_host = {s["host"]: s for s in digest["sessions"] if s["host"] in ("pi", "claude")}
