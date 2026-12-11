@@ -2,6 +2,12 @@
 
 All notable user-visible changes are recorded here. Starting in `v2.0.0`, this project ships two versioned components (`Core` and `Plugin`); retired `Bootstrap` and `Scout` remain on immutable `v0.8.0`.
 
+## 4.1.0 (2026-12-11)
+
+- **Authoritative workspace digest isolation, wrapper/subagent filtering & historical `friction_signals`**: stop inferring Antigravity session workspace ownership from `read_file`/`tool_calls` paths (eliminating cross-repo digest bleed; headerless local logs are reported honestly via `antigravity_workspace_unknown`), skip injected Codex `# AGENTS.md instructions for ...` / `<environment_context>` wrappers and deduplicate mirrored `response_item` + `event_msg` turns, filter delegated subagent / blind-review / `Context handoff` transcripts by default (with `--include-subagents` opt-in), and surface read-only historical `friction_signals` (`overfit_or_defense_warnings`, `incantation_turns`, `multi_skill_tag_turns`, `stall_pings`, `temp_script_cleanups`) directly from scanned sessions (`digest.py`, `cli.py`, `tests/test_v4_core.py`).
+- **Bilingual `$lly-memory` trigger & temporary-script triage**: enrich `skills/lly-memory/SKILL.md` `description` with concise Chinese+English natural triggers (`134` chars) and document the three-species temporary compensatory-script triage in `Retro`.
+- Components: Core 4.1.0, Plugin 4.1.0.
+
 ## 4.0.2 (2026-12-09)
 
 - **True `PYTHONPATH` isolation (`-B -E -S`) & Charter weight / CJK overlap audit**: update `skills/lly-memory/SKILL.md` invocations from `-B -S` to `-B -E -S` so external `PYTHON*` environment variables (including `PYTHONPATH`) are genuinely ignored; surface `charter <N> B · total <M> B` in `agent-memory audit --format human` and use shift-invariant overlapping CJK bigrams in `_token_set` so Charter-vs-rule and rule-pair semantic overlaps are detected accurately (`rules.py`, `cli.py`, `tests/test_v4_core.py`).

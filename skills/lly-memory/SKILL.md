@@ -1,8 +1,8 @@
 ---
 name: lly-memory
-description: "On-demand session retrospection, AGENTS.md rule governance/audit/sync, and repo mapping; silent on ordinary coding tasks."
+description: "On-demand session retrospection, AGENTS.md rule governance/audit/sync & repo mapping (复盘/沉淀/规则审查/对齐工程全貌); silent on ordinary coding."
 metadata:
-  version: 4.0.2
+  version: 4.1.0
 ---
 
 # Agent Memory (`lly-memory`)
@@ -23,7 +23,7 @@ For cross-workstation four-host global synchronization or workstation setup, run
 
 | Intent | Action |
 | :--- | :--- |
-| **1. Retrospect Sessions (`Retro`)** | 1. In T3 Code, pair native `t3_thread_search` / `t3_thread_list` + `t3_thread_read` for current-project threads (never read `statev2.sqlite`).<br>2. Run `"<python>" -B -E -S "<skill-dir>/scripts/agent-memory.py" digest --workspace "<project-root>" --days 14 --limit 10` (automatically aggregates Git worktrees across Codex, Pi, Claude, and Antigravity and strips template boilerplate/secrets).<br>3. Inspect `rule list` and `audit`, then classify **both effective patterns and falsified anti-patterns** via the **Six-Outcome Owner Router** below before proposing any edit. |
+| **1. Retrospect Sessions (`Retro`)** | 1. In T3 Code, pair native `t3_thread_search` / `t3_thread_list(includeSubagents=false)` + `t3_thread_read` for authoritative project threads (never read `statev2.sqlite`).<br>2. Run `"<python>" -B -E -S "<skill-dir>/scripts/agent-memory.py" digest --workspace "<project-root>" --days 14 --limit 10 --format human` (aggregates Git worktrees across Codex, Pi, Claude, and Antigravity, strips wrappers/subagents/secrets, and surfaces `friction_signals`).<br>3. Inspect `rule list` and `audit`, triage any temporary compensatory scripts (fold authorized in-repo tools/tests into `scripts/`/`tests/`; route out-of-scope gaps to the existing owner backlog rather than chat-only notes), and classify **both effective patterns and falsified anti-patterns** via the **Six-Outcome Owner Router** below before proposing any edit. |
 | **2. Audit Rule Health (`Audit`)** | Run `audit --target all --format human` to inspect managed-block headroom (`x / 8,192 B`), Charter & total `AGENTS.md` weight, Antigravity `<= 24 KB` shards, dangling charter references, oversized rules, and Charter-vs-rule / rule-pair overlap candidates. |
 | **3. Map Repository (`Inspect`)** | Read entrypoints (`README.md`, `AGENTS.md`, `docs/specs/` or public interfaces) read-only. Present a concise causal map: **real pain point -> core flow -> physical guardrails & failure boundaries**. |
 | **4. Add / Update / Revoke Rules (`Rule`)** | Follow the **Low-Friction Diff & `8,192 B` Rule Workflow** below. |

@@ -58,9 +58,27 @@ def _format_human(operation: str, data: dict[str, Any]) -> str:
         return "\n".join(lines)
     if operation == "digest":
         counts = ", ".join(f"{k}={v}" for k, v in sorted(data.get("host_counts", {}).items()))
-        lines = [f"digest workspace={data['workspace']} ({counts})"]
+        extras: list[str] = []
+        if data.get("filtered_subagents"):
+            extras.append(f"filtered_subagents={data['filtered_subagents']}")
+        if data.get("antigravity_workspace_unknown"):
+            extras.append(f"ag_workspace_unknown={data['antigravity_workspace_unknown']}")
+        suffix = f" · {', '.join(extras)}" if extras else ""
+        lines = [f"digest workspace={data['workspace']} ({counts}{suffix})"]
         for s in data.get("sessions", []):
             lines.append(f"  [{s['host']}] {s['updated_at'][:16]} | {s['first_request'][:120]}")
+        fr = data.get("friction_signals") or {}
+        if any(fr.get(k) for k in ("overfit_or_defense_warnings", "incantation_turns", "multi_skill_tag_turns", "stall_pings", "temp_script_cleanups")):
+            parts = [
+                f"overfit_warn={fr.get('overfit_or_defense_warnings', 0)}",
+                f"incantation={fr.get('incantation_turns', 0)}",
+                f"multi_skill={fr.get('multi_skill_tag_turns', 0)}",
+                f"stalls={fr.get('stall_pings', 0)}",
+                f"temp_script_cleanups={fr.get('temp_script_cleanups', 0)}",
+            ]
+            lines.append(f"  friction_signals: {', '.join(parts)}")
+            if fr.get("cleaned_script_names"):
+                lines.append(f"  cleaned_scripts: {', '.join(fr['cleaned_script_names'])}")
         return "\n".join(lines)
     if operation == "doctor":
         lines = [f"doctor v{data['version']} healthy={data['healthy']} source={data.get('editable_source_root')}"]
@@ -158,6 +176,7 @@ def build_parser(*, daily_only: bool = False) -> argparse.ArgumentParser:
     dg.add_argument("--host", choices=("all", "codex", "pi", "claude", "antigravity"), default="all")
     dg.add_argument("--days", type=int, default=14)
     dg.add_argument("--limit", type=int, default=10)
+    dg.add_argument("--include-subagents", action="store_true", help="Include delegated subagent, blind-review, and context-handoff sessions.")
     _add_common_flags(dg)
 
     # doctor
@@ -209,7 +228,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
         return "audit", audit_rules(target=args.target, target_file=args.target_file, cwd=args.cwd, state_dir=args.state_dir)
     if cmd == "digest":
         return "digest", build_session_digest(
-            workspace=args.workspace, host=args.host, days=args.days, limit=args.limit, state_dir=args.state_dir
+            workspace=args.workspace,
+            host=args.host,
+            days=args.days,
+            limit=args.limit,
+            include_subagents=args.include_subagents,
+            state_dir=args.state_dir,
         )
     if cmd == "doctor":
         return "doctor", run_doctor(state_dir=args.state_dir)

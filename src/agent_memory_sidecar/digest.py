@@ -27,6 +27,78 @@ T3_DELEGATE_PREFIX_RE = re.compile(r"^\[T3 Code:[^\]]+\]\s*", re.IGNORECASE)
 USER_REQ_RE = re.compile(r"<user_request>(.*?)</user_request>", re.DOTALL | re.IGNORECASE)
 SKILL_DUMP_RE = re.compile(r"(?im)^Base directory for this skill:.*?(?:\n\n|\Z)", re.DOTALL)
 WS_HEADER_RE = re.compile(r"(?:Command Working Directory:|Active Workspaces:\s*-\s*)([^\n\r]+)")
+CODEX_WRAPPER_PREFIXES = (
+    "# agents.md instructions for ",
+    "<instructions>",
+    "<environment_context>",
+    "<permissions instructions>",
+    "<collaboration_mode>",
+)
+SUBAGENT_PREFIXES = (
+    "[t3 code:",
+    "act as the ",
+    "you are an independent",
+    "context handoff",
+    "# clean-room",
+    "independent clean-room",
+)
+SKILL_TAG_RE = re.compile(r"\$[a-z][a-z0-9_-]{1,}")
+TEMP_SCRIPT_CLEAN_RE = re.compile(
+    r"(?:临时|探针|验证|校验|渲染|同步|构建|测试|辅助|temporary|scratch|probe|ad-hoc).{0,16}(?:脚本|工具|script).{0,40}(?:已清理|已物理删除|物理删除|已清空|已删除|归零|ABSENT|EXISTS=False|deleted|removed)",
+    re.IGNORECASE,
+)
+TEMP_SCRIPT_NAME_RE = re.compile(r"[`']([A-Za-z0-9_./-]+\.(?:py|ps1|mjs|sh))[`']")
+
+
+def _is_injected_wrapper(raw: str) -> bool:
+    low = raw.lstrip().lower()
+    return any(low.startswith(prefix) for prefix in CODEX_WRAPPER_PREFIXES)
+
+
+def _is_subagent_or_handoff(cleaned_first: str, raw_first: str = "") -> bool:
+    for sample in (cleaned_first, raw_first):
+        low = sample.lstrip().lower()
+        if any(low.startswith(prefix) for prefix in SUBAGENT_PREFIXES):
+            return True
+    return "BLIND_RUN_INVALID" in (raw_first[:1200] if raw_first else cleaned_first[:1200])
+
+
+def _append_dedup(items: list[str], value: str) -> None:
+    if value and (not items or items[-1] != value):
+        items.append(value)
+
+
+def _extract_session_friction(user_turns: list[str], assistant_turns: list[str]) -> dict[str, Any]:
+    overfit = 0
+    incantation = 0
+    multi_skill = 0
+    stalls = 0
+    for u in user_turns:
+        low = u.lower()
+        if "过拟合" in u or "过度防御" in u or "overfit" in low or "over-defens" in low:
+            overfit += 1
+        if "第一性原理" in u or "消融原则" in u:
+            incantation += 1
+        if len(SKILL_TAG_RE.findall(u)) >= 2:
+            multi_skill += 1
+        if u.strip() in ("？", "?", "？？", "??"):
+            stalls += 1
+    joined_asst = "\n".join(assistant_turns)
+    temp_cleaned = bool(TEMP_SCRIPT_CLEAN_RE.search(joined_asst))
+    scripts: list[str] = []
+    if temp_cleaned:
+        for fn in TEMP_SCRIPT_NAME_RE.findall(joined_asst):
+            clean_fn = redact_secrets(fn)
+            if clean_fn not in scripts and len(scripts) < 8:
+                scripts.append(clean_fn)
+    return {
+        "overfit_or_defense_warnings": overfit,
+        "incantation_turns": incantation,
+        "multi_skill_tag_turns": multi_skill,
+        "stall_pings": stalls,
+        "temp_script_cleaned": temp_cleaned,
+        "cleaned_script_names": scripts,
+    }
 
 
 def _norm_path(raw: str | Path) -> str:
@@ -182,10 +254,18 @@ def _encode_claude_dir(path_str: str) -> str:
     return cleaned
 
 
-def _scan_codex(roots: set[str], common_dir: str | None, cutoff_ts: float, limit: int, codex_home: Path) -> list[dict[str, Any]]:
+def _scan_codex(
+    roots: set[str],
+    common_dir: str | None,
+    cutoff_ts: float,
+    limit: int,
+    codex_home: Path,
+    *,
+    include_subagents: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
     sessions_dir = codex_home / "sessions"
     if not sessions_dir.is_dir():
-        return []
+        return [], 0
     candidates: list[tuple[float, Path]] = []
     for p in sessions_dir.rglob("*.jsonl"):
         mt = _safe_mtime(p)
@@ -194,11 +274,13 @@ def _scan_codex(roots: set[str], common_dir: str | None, cutoff_ts: float, limit
     candidates.sort(key=lambda item: item[0], reverse=True)
 
     results: list[dict[str, Any]] = []
+    filtered_subagents = 0
     for _, path in candidates:
         if len(results) >= limit:
             break
         cwd: str | None = None
         user_msgs: list[str] = []
+        raw_first_user = ""
         assistant_msgs: list[str] = []
         try:
             with path.open("r", encoding="utf-8", errors="replace") as fh:
@@ -217,39 +299,65 @@ def _scan_codex(roots: set[str], common_dir: str | None, cutoff_ts: float, limit
                             break
                     elif etype == "response_item" and isinstance(payload, dict):
                         role = payload.get("role")
-                        text = _clean_excerpt(_extract_text(payload.get("content")))
-                        if role == "user" and text:
-                            user_msgs.append(text)
-                        elif role == "assistant" and text:
-                            assistant_msgs.append(text)
+                        raw_text = _extract_text(payload.get("content"))
+                        if role == "user":
+                            if _is_injected_wrapper(raw_text):
+                                continue
+                            text = _clean_excerpt(raw_text)
+                            if text:
+                                if not raw_first_user:
+                                    raw_first_user = raw_text
+                                _append_dedup(user_msgs, text)
+                        elif role == "assistant":
+                            text = _clean_excerpt(raw_text)
+                            if text:
+                                _append_dedup(assistant_msgs, text)
                     elif etype == "event_msg" and isinstance(payload, dict):
                         if payload.get("type") == "user_message":
-                            text = _clean_excerpt(str(payload.get("message") or ""))
+                            raw_text = str(payload.get("message") or "")
+                            if _is_injected_wrapper(raw_text):
+                                continue
+                            text = _clean_excerpt(raw_text)
                             if text:
-                                user_msgs.append(text)
+                                if not raw_first_user:
+                                    raw_first_user = raw_text
+                                _append_dedup(user_msgs, text)
                         elif payload.get("type") == "agent_message":
                             text = _clean_excerpt(str(payload.get("message") or ""))
                             if text:
-                                assistant_msgs.append(text)
+                                _append_dedup(assistant_msgs, text)
         except OSError:
             continue
         if cwd and _path_matches_roots(cwd, roots, common_dir) and (user_msgs or assistant_msgs):
+            first_req = user_msgs[0] if user_msgs else ""
+            if not include_subagents and _is_subagent_or_handoff(first_req, raw_first_user):
+                filtered_subagents += 1
+                continue
             results.append({
                 "host": "codex",
                 "session_id": path.stem,
                 "updated_at": _mtime_iso(path),
                 "cwd": cwd,
-                "first_request": user_msgs[0] if user_msgs else "",
+                "first_request": first_req,
                 "last_outcome": assistant_msgs[-1] if assistant_msgs else "",
                 "turns": len(user_msgs),
+                "_friction": _extract_session_friction(user_msgs, assistant_msgs),
             })
-    return results
+    return results, filtered_subagents
 
 
-def _scan_pi(roots: set[str], common_dir: str | None, cutoff_ts: float, limit: int, pi_dir: Path) -> list[dict[str, Any]]:
+def _scan_pi(
+    roots: set[str],
+    common_dir: str | None,
+    cutoff_ts: float,
+    limit: int,
+    pi_dir: Path,
+    *,
+    include_subagents: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
     sessions_root = pi_dir / "sessions"
     if not sessions_root.is_dir():
-        return []
+        return [], 0
     # Workspace-first directory filter (exact match against canonical repo + worktree roots).
     encoded_targets = {_encode_pi_dir(r).casefold() for r in roots}
     matched_files: list[tuple[float, Path]] = []
@@ -264,6 +372,7 @@ def _scan_pi(roots: set[str], common_dir: str | None, cutoff_ts: float, limit: i
     matched_files.sort(key=lambda item: item[0], reverse=True)
 
     results: list[dict[str, Any]] = []
+    filtered_subagents = 0
     for _, path in matched_files:
         if len(results) >= limit:
             break
@@ -301,34 +410,51 @@ def _scan_pi(roots: set[str], common_dir: str | None, cutoff_ts: float, limit: i
         chain.reverse()
 
         user_msgs: list[str] = []
+        raw_first_user = ""
         assistant_msgs: list[str] = []
         for node in chain:
             msg = node.get("message")
             if not isinstance(msg, dict):
                 continue
             role = msg.get("role")
-            text = _clean_excerpt(_extract_text(msg.get("content")))
+            raw_text = _extract_text(msg.get("content"))
+            text = _clean_excerpt(raw_text)
             if role == "user" and text:
+                if not raw_first_user:
+                    raw_first_user = raw_text
                 user_msgs.append(text)
             elif role == "assistant" and text:
                 assistant_msgs.append(text)
         if user_msgs or assistant_msgs:
+            first_req = user_msgs[0] if user_msgs else ""
+            if not include_subagents and _is_subagent_or_handoff(first_req, raw_first_user):
+                filtered_subagents += 1
+                continue
             results.append({
                 "host": "pi",
                 "session_id": path.stem,
                 "updated_at": _mtime_iso(path),
                 "cwd": cwd or "",
-                "first_request": user_msgs[0] if user_msgs else "",
+                "first_request": first_req,
                 "last_outcome": assistant_msgs[-1] if assistant_msgs else "",
                 "turns": len(user_msgs),
+                "_friction": _extract_session_friction(user_msgs, assistant_msgs),
             })
-    return results
+    return results, filtered_subagents
 
 
-def _scan_claude(roots: set[str], common_dir: str | None, cutoff_ts: float, limit: int, claude_home: Path) -> list[dict[str, Any]]:
+def _scan_claude(
+    roots: set[str],
+    common_dir: str | None,
+    cutoff_ts: float,
+    limit: int,
+    claude_home: Path,
+    *,
+    include_subagents: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
     projects_root = claude_home / "projects"
     if not projects_root.is_dir():
-        return []
+        return [], 0
     encoded_targets = {_encode_claude_dir(r).casefold() for r in roots}
     matched_files: list[tuple[float, Path]] = []
     for folder in projects_root.iterdir():
@@ -343,11 +469,13 @@ def _scan_claude(roots: set[str], common_dir: str | None, cutoff_ts: float, limi
     matched_files.sort(key=lambda item: item[0], reverse=True)
 
     results: list[dict[str, Any]] = []
+    filtered_subagents = 0
     for _, path in matched_files:
         if len(results) >= limit:
             break
         cwd: str | None = None
         user_msgs: list[str] = []
+        raw_first_user = ""
         assistant_msgs: list[str] = []
         try:
             for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -363,8 +491,11 @@ def _scan_claude(roots: set[str], common_dir: str | None, cutoff_ts: float, limi
                 if not isinstance(msg, dict):
                     continue
                 role = msg.get("role") or obj.get("type")
-                text = _clean_excerpt(_extract_text(msg.get("content")))
+                raw_text = _extract_text(msg.get("content"))
+                text = _clean_excerpt(raw_text)
                 if role == "user" and text:
+                    if not raw_first_user:
+                        raw_first_user = raw_text
                     user_msgs.append(text)
                 elif role == "assistant" and text:
                     assistant_msgs.append(text)
@@ -373,16 +504,21 @@ def _scan_claude(roots: set[str], common_dir: str | None, cutoff_ts: float, limi
         if cwd and not _path_matches_roots(cwd, roots, common_dir):
             continue
         if user_msgs or assistant_msgs:
+            first_req = user_msgs[0] if user_msgs else ""
+            if not include_subagents and _is_subagent_or_handoff(first_req, raw_first_user):
+                filtered_subagents += 1
+                continue
             results.append({
                 "host": "claude",
                 "session_id": path.stem,
                 "updated_at": _mtime_iso(path),
                 "cwd": cwd or "",
-                "first_request": user_msgs[0] if user_msgs else "",
+                "first_request": first_req,
                 "last_outcome": assistant_msgs[-1] if assistant_msgs else "",
                 "turns": len(user_msgs),
+                "_friction": _extract_session_friction(user_msgs, assistant_msgs),
             })
-    return results
+    return results, filtered_subagents
 
 
 def _discover_antigravity_brains(state: dict[str, Any]) -> list[Path]:
@@ -416,7 +552,9 @@ def _scan_antigravity(
     cutoff_ts: float,
     limit: int,
     brain_dirs: list[Path],
-) -> list[dict[str, Any]]:
+    *,
+    include_subagents: bool = False,
+) -> tuple[list[dict[str, Any]], int, int]:
     transcripts: list[tuple[float, Path]] = []
     for bdir in brain_dirs:
         for tr in bdir.glob("*/.system_generated/logs/transcript.jsonl"):
@@ -426,13 +564,15 @@ def _scan_antigravity(
     transcripts.sort(key=lambda item: item[0], reverse=True)
 
     results: list[dict[str, Any]] = []
+    filtered_subagents = 0
+    workspace_unknown = 0
     for _, tr in transcripts:
         if len(results) >= limit:
             break
         full_tr = tr.with_name("transcript_full.jsonl")
         header_ws: str | None = None
-        tool_ws: str | None = None
         user_msgs: list[str] = []
+        raw_first_user = ""
         assistant_msgs: list[str] = []
         first_user_truncated = False
 
@@ -441,7 +581,7 @@ def _scan_antigravity(
         except OSError:
             continue
 
-        # Check authoritative workspace header in transcript_full.jsonl line 0 first so sessions from another project never bleed via a read tool_call.
+        # Authoritative workspace header check: never infer session ownership from read_file/tool_calls paths.
         full_first_content: str | None = None
         if full_tr.is_file():
             try:
@@ -475,24 +615,15 @@ def _scan_antigravity(
                     header_ws = m.group(1).strip()
                     if not _path_matches_roots(header_ws, roots, common_dir):
                         break
-            if header_ws is None and tool_ws is None and isinstance(obj.get("tool_calls"), list):
-                for tc in obj["tool_calls"]:
-                    args = tc.get("args") if isinstance(tc, dict) else None
-                    if isinstance(args, dict):
-                        for key in ("Path", "TargetFile", "DirectoryPath", "Cwd", "cwd", "path"):
-                            val = args.get(key)
-                            if isinstance(val, str):
-                                clean_v = val.strip().strip('"').strip("'")
-                                if _path_matches_roots(clean_v, roots, common_dir):
-                                    tool_ws = clean_v
-                                    break
-                    if tool_ws:
-                        break
 
             if otype == "USER_INPUT" and obj.get("source") in (None, "USER_EXPLICIT"):
                 if not user_msgs and "content" in (obj.get("truncated_fields") or []) and full_first_content is not None:
                     first_user_truncated = True
+                    if not raw_first_user:
+                        raw_first_user = full_first_content
                 elif isinstance(content, str):
+                    if not raw_first_user:
+                        raw_first_user = content
                     cleaned = _clean_excerpt(content)
                     if cleaned:
                         user_msgs.append(cleaned)
@@ -502,10 +633,10 @@ def _scan_antigravity(
                 if text:
                     assistant_msgs.append(text)
 
-        if header_ws is not None and not _path_matches_roots(header_ws, roots, common_dir):
+        if header_ws is None:
+            workspace_unknown += 1
             continue
-        matched_workspace = header_ws if (header_ws is not None and _path_matches_roots(header_ws, roots, common_dir)) else tool_ws
-        if matched_workspace is None:
+        if not _path_matches_roots(header_ws, roots, common_dir):
             continue
 
         if first_user_truncated and full_first_content is not None:
@@ -514,16 +645,21 @@ def _scan_antigravity(
                 user_msgs.insert(0, cleaned)
 
         if user_msgs or assistant_msgs:
+            first_req = user_msgs[0] if user_msgs else ""
+            if not include_subagents and _is_subagent_or_handoff(first_req, raw_first_user):
+                filtered_subagents += 1
+                continue
             results.append({
                 "host": "antigravity",
                 "session_id": tr.parents[2].name,
                 "updated_at": _mtime_iso(tr),
-                "cwd": matched_workspace,
-                "first_request": user_msgs[0] if user_msgs else "",
+                "cwd": header_ws,
+                "first_request": first_req,
                 "last_outcome": assistant_msgs[-1] if assistant_msgs else "",
                 "turns": max(1, len(user_msgs)),
+                "_friction": _extract_session_friction(user_msgs, assistant_msgs),
             })
-    return results
+    return results, filtered_subagents, workspace_unknown
 
 
 def build_session_digest(
@@ -532,6 +668,7 @@ def build_session_digest(
     host: str = "all",
     days: int = 14,
     limit: int = 10,
+    include_subagents: bool = False,
     state_dir: Path | None = None,
     codex_home: Path | None = None,
     pi_agent_dir: Path | None = None,
@@ -547,33 +684,65 @@ def build_session_digest(
     selected = {"codex", "pi", "claude", "antigravity"} if host == "all" else {host}
     items: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
+    filtered_subagents = 0
+    ag_workspace_unknown = 0
 
     if "codex" in selected:
-        found = _scan_codex(roots, common_dir, cutoff_ts, cap, default_codex_home(codex_home))
+        found, fsub = _scan_codex(roots, common_dir, cutoff_ts, cap, default_codex_home(codex_home), include_subagents=include_subagents)
         counts["codex"] = len(found)
+        filtered_subagents += fsub
         items.extend(found)
     if "pi" in selected:
-        found = _scan_pi(roots, common_dir, cutoff_ts, cap, default_pi_agent_dir(pi_agent_dir))
+        found, fsub = _scan_pi(roots, common_dir, cutoff_ts, cap, default_pi_agent_dir(pi_agent_dir), include_subagents=include_subagents)
         counts["pi"] = len(found)
+        filtered_subagents += fsub
         items.extend(found)
     if "claude" in selected:
-        found = _scan_claude(roots, common_dir, cutoff_ts, cap, default_claude_home(claude_home))
+        found, fsub = _scan_claude(roots, common_dir, cutoff_ts, cap, default_claude_home(claude_home), include_subagents=include_subagents)
         counts["claude"] = len(found)
+        filtered_subagents += fsub
         items.extend(found)
     if "antigravity" in selected:
         brains = antigravity_brain_dirs if antigravity_brain_dirs is not None else _discover_antigravity_brains(state)
-        found = _scan_antigravity(roots, common_dir, cutoff_ts, cap, brains)
+        found, fsub, ag_unk = _scan_antigravity(roots, common_dir, cutoff_ts, cap, brains, include_subagents=include_subagents)
         counts["antigravity"] = len(found)
+        filtered_subagents += fsub
+        ag_workspace_unknown = ag_unk
         items.extend(found)
 
     items.sort(key=lambda s: s["updated_at"], reverse=True)
     items = items[:cap]
 
+    agg_scripts: list[str] = []
+    friction_signals = {
+        "overfit_or_defense_warnings": 0,
+        "incantation_turns": 0,
+        "multi_skill_tag_turns": 0,
+        "stall_pings": 0,
+        "temp_script_cleanups": 0,
+        "cleaned_script_names": agg_scripts,
+    }
+    for s in items:
+        fr = s.pop("_friction", None) or {}
+        friction_signals["overfit_or_defense_warnings"] += int(fr.get("overfit_or_defense_warnings", 0))
+        friction_signals["incantation_turns"] += int(fr.get("incantation_turns", 0))
+        friction_signals["multi_skill_tag_turns"] += int(fr.get("multi_skill_tag_turns", 0))
+        friction_signals["stall_pings"] += int(fr.get("stall_pings", 0))
+        if fr.get("temp_script_cleaned"):
+            friction_signals["temp_script_cleanups"] += 1
+            for fn in fr.get("cleaned_script_names") or []:
+                if fn not in agg_scripts and len(agg_scripts) < 8:
+                    agg_scripts.append(fn)
+
     return {
         "workspace": str(ws),
         "matched_roots": sorted(roots),
         "days": days,
+        "include_subagents": include_subagents,
         "host_counts": counts,
+        "filtered_subagents": filtered_subagents,
+        "antigravity_workspace_unknown": ag_workspace_unknown,
+        "friction_signals": friction_signals,
         "sessions": items,
-        "t3_mcp_hint": "Inside T3 Code, pair this digest with native t3_thread_search / t3_thread_list + t3_thread_read; never read statev2.sqlite directly.",
+        "t3_mcp_hint": "Inside T3 Code, pair this digest with native t3_thread_search / t3_thread_list(includeSubagents=false) + t3_thread_read for authoritative project binding; never read statev2.sqlite directly.",
     }
