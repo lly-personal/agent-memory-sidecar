@@ -7,14 +7,17 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 from typing import Any
+import urllib.parse
 
 from agent_memory_sidecar.fs_safe import (
     default_claude_home,
     default_codex_home,
     default_pi_agent_dir,
     default_state_dir,
+    is_symlink_or_reparse,
     redact_secrets,
 )
 from agent_memory_sidecar.sync import load_sync_state
@@ -23,8 +26,10 @@ EXCERPT_LIMIT = 320
 T3_BLOCK_RE = re.compile(r"<t3_code_instructions>.*?</t3_code_instructions>", re.DOTALL | re.IGNORECASE)
 RUNTIME_BLOCK_RE = re.compile(r"<runtime_info>.*?</runtime_info>", re.DOTALL | re.IGNORECASE)
 META_BLOCK_RE = re.compile(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", re.DOTALL | re.IGNORECASE)
+SETTINGS_CHANGE_RE = re.compile(r"<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>", re.DOTALL | re.IGNORECASE)
+CITATIONS_BLOCK_RE = re.compile(r"<assistant_citations>.*?</assistant_citations>", re.DOTALL | re.IGNORECASE)
 T3_DELEGATE_PREFIX_RE = re.compile(r"^\[T3 Code:[^\]]+\]\s*", re.IGNORECASE)
-USER_REQ_RE = re.compile(r"<user_request>(.*?)</user_request>", re.DOTALL | re.IGNORECASE)
+USER_REQ_RE = re.compile(r"<user_request>(.*?)</user_request>", re.DOTALL)
 SKILL_DUMP_RE = re.compile(r"(?im)^Base directory for this skill:.*?(?:\n\n|\Z)", re.DOTALL)
 WS_HEADER_RE = re.compile(r"(?:Command Working Directory:|Active Workspaces:\s*-\s*)([^\n\r]+)")
 CODEX_WRAPPER_PREFIXES = (
@@ -218,8 +223,12 @@ def _clean_excerpt(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
     cleaned = T3_BLOCK_RE.sub(" ", cleaned)
     cleaned = RUNTIME_BLOCK_RE.sub(" ", cleaned)
     cleaned = META_BLOCK_RE.sub(" ", cleaned)
+    cleaned = SETTINGS_CHANGE_RE.sub(" ", cleaned)
+    cleaned = CITATIONS_BLOCK_RE.sub(" ", cleaned)
     cleaned = SKILL_DUMP_RE.sub(" ", cleaned)
     cleaned = re.sub(r"</?USER_REQUEST>", " ", cleaned, flags=re.IGNORECASE)
+    if cleaned.lstrip().startswith("You are in a side chat beside the main thread.") and "\n\nUser message:\n" in cleaned:
+        cleaned = cleaned.split("\n\nUser message:\n", 1)[1]
     cleaned = T3_DELEGATE_PREFIX_RE.sub("", cleaned.strip())
     cleaned = redact_secrets(" ".join(cleaned.split()))
     if len(cleaned) <= limit:
@@ -551,6 +560,88 @@ def _discover_antigravity_brains(state: dict[str, Any]) -> list[Path]:
     return dirs
 
 
+def _file_uri_to_path(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s.lower().startswith("file://"):
+        return s
+    parsed = urllib.parse.urlparse(s)
+    path = urllib.parse.unquote(parsed.path or "")
+    if re.match(r"^/[A-Za-z]:[\\/]", path):
+        path = path[1:]
+    if parsed.netloc and parsed.netloc.lower() != "localhost":
+        path = f"//{parsed.netloc}{path}"
+    return path
+
+
+def _load_antigravity_summary_index(bdir: Path) -> dict[str, tuple[list[str], bool]]:
+    """Read authoritative conversation -> (workspace_paths, is_subagent) from sibling conversation_summaries.db."""
+    parent = bdir.parent
+    db_path = parent / "conversation_summaries.db"
+    if (
+        is_symlink_or_reparse(bdir)
+        or is_symlink_or_reparse(parent)
+        or is_symlink_or_reparse(db_path)
+        or not db_path.is_file()
+    ):
+        return {}
+    base_uri = db_path.resolve().as_uri()
+    con: sqlite3.Connection | None = None
+    rows: list[tuple[Any, ...]] = []
+    try:
+        try:
+            con = sqlite3.connect(f"{base_uri}?mode=ro", uri=True, timeout=0.5)
+            rows = con.execute(
+                "SELECT conversation_id, workspace_uris, parent_conversation_id, nesting_depth FROM conversation_summaries"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            if con is not None:
+                con.close()
+                con = None
+            con = sqlite3.connect(f"{base_uri}?mode=ro&immutable=1", uri=True, timeout=0.5)
+            try:
+                rows = con.execute(
+                    "SELECT conversation_id, workspace_uris, parent_conversation_id, nesting_depth FROM conversation_summaries"
+                ).fetchall()
+            except sqlite3.OperationalError:
+                rows = con.execute("SELECT conversation_id, workspace_uris FROM conversation_summaries").fetchall()
+    except (OSError, sqlite3.Error, ValueError):
+        return {}
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+
+    index: dict[str, tuple[list[str], bool]] = {}
+    for row in rows:
+        cid = str(row[0] or "").strip()
+        if not cid:
+            continue
+        raw_uris = row[1]
+        ws_paths: list[str] = []
+        if isinstance(raw_uris, str) and raw_uris.strip():
+            try:
+                parsed_uris = json.loads(raw_uris)
+            except json.JSONDecodeError:
+                parsed_uris = []
+            if isinstance(parsed_uris, list):
+                for item in parsed_uris:
+                    if isinstance(item, str):
+                        candidate = _file_uri_to_path(item)
+                        if _is_abs_path_str(candidate):
+                            ws_paths.append(candidate)
+        is_sub = False
+        if len(row) >= 4:
+            try:
+                depth = int(row[3] or 0)
+            except (TypeError, ValueError):
+                depth = 0
+            is_sub = bool(str(row[2] or "").strip()) or depth > 0
+        index[cid] = (ws_paths, is_sub)
+    return index
+
+
 def _scan_antigravity(
     roots: set[str],
     common_dir: str | None,
@@ -560,22 +651,38 @@ def _scan_antigravity(
     *,
     include_subagents: bool = False,
 ) -> tuple[list[dict[str, Any]], int, int]:
-    transcripts: list[tuple[float, Path]] = []
+    transcripts: list[tuple[float, Path, str]] = []
+    summary_by_bdir: dict[str, dict[str, tuple[list[str], bool]]] = {}
     for bdir in brain_dirs:
+        bkey = _norm_path(bdir)
+        summary_by_bdir[bkey] = _load_antigravity_summary_index(bdir)
         for tr in bdir.glob("*/.system_generated/logs/transcript.jsonl"):
             mt = _safe_mtime(tr)
             if mt is not None and mt >= cutoff_ts:
-                transcripts.append((mt, tr))
+                transcripts.append((mt, tr, bkey))
     transcripts.sort(key=lambda item: item[0], reverse=True)
 
     results: list[dict[str, Any]] = []
     filtered_subagents = 0
     workspace_unknown = 0
-    for _, tr in transcripts:
+    for _, tr, bkey in transcripts:
         if len(results) >= limit:
             break
-        full_tr = tr.with_name("transcript_full.jsonl")
+        conv_id = tr.parents[2].name
         header_ws: str | None = None
+        meta = summary_by_bdir.get(bkey, {}).get(conv_id)
+        if meta is not None:
+            ws_paths, is_native_sub = meta
+            if ws_paths:
+                matched_ws = next((p for p in ws_paths if _path_matches_roots(p, roots, common_dir)), None)
+                if matched_ws is None:
+                    continue
+                if is_native_sub and not include_subagents:
+                    filtered_subagents += 1
+                    continue
+                header_ws = matched_ws
+
+        full_tr = tr.with_name("transcript_full.jsonl")
         user_msgs: list[str] = []
         raw_first_user = ""
         assistant_msgs: list[str] = []
@@ -595,9 +702,10 @@ def _scan_antigravity(
                 if first_line.strip():
                     fobj = json.loads(first_line)
                     full_first_content = str(fobj.get("content") or "")
-                    m = WS_HEADER_RE.search(full_first_content)
-                    if m:
-                        header_ws = m.group(1).strip()
+                    if header_ws is None:
+                        m = WS_HEADER_RE.search(full_first_content)
+                        if m:
+                            header_ws = m.group(1).strip()
             except (OSError, json.JSONDecodeError):
                 pass
 

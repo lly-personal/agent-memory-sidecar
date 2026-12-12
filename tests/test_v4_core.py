@@ -720,6 +720,125 @@ class DigestFourHostRecallTests(unittest.TestCase):
             self.assertEqual(3, digest_with_sub["host_counts"]["antigravity"])
             self.assertEqual(0, digest_with_sub["filtered_subagents"])
 
+    def test_antigravity_acp_conversation_summaries_db_resolves_headerless_transcripts(self) -> None:
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "target-repo"
+            other_repo = root / "other-repo"
+            _init_git_repo(repo)
+            _init_git_repo(other_repo)
+
+            # Include space and '#' in directory name to exercise SQLite read-only URI escaping.
+            acp_root = root / "ag #1" / "antigravity-acp"
+            ag_brain = acp_root / "brain"
+            ag_brain.mkdir(parents=True)
+
+            db_path = acp_root / "conversation_summaries.db"
+            con = sqlite3.connect(str(db_path))
+            con.execute(
+                """
+                CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    workspace_uris TEXT NOT NULL,
+                    parent_conversation_id TEXT NOT NULL DEFAULT '',
+                    nesting_depth INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
+            con.executemany(
+                "INSERT INTO conversation_summaries (conversation_id, workspace_uris, parent_conversation_id, nesting_depth) VALUES (?, ?, ?, ?)",
+                [
+                    (
+                        "conv-acp-match",
+                        json.dumps([(root / "attachments").resolve().as_uri(), repo.resolve().as_uri()]),
+                        "",
+                        0,
+                    ),
+                    (
+                        "conv-acp-other",
+                        json.dumps([other_repo.resolve().as_uri()]),
+                        "",
+                        0,
+                    ),
+                    (
+                        "conv-acp-subagent",
+                        json.dumps([repo.resolve().as_uri()]),
+                        "conv-acp-match",
+                        1,
+                    ),
+                    (
+                        "conv-empty-uris",
+                        "[]",
+                        "",
+                        0,
+                    ),
+                ],
+            )
+            con.commit()
+            con.close()
+
+            def _write_headerless(cid: str, req: str, resp: str) -> None:
+                ldir = ag_brain / cid / ".system_generated" / "logs"
+                ldir.mkdir(parents=True)
+                (ldir / "transcript.jsonl").write_text(
+                    "\n".join([
+                        json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<t3_code_instructions>...", "truncated_fields": ["content"]}),
+                        json.dumps({"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "read_file", "args": {"Path": str(repo.resolve() / "README.md")}}]}),
+                        json.dumps({"type": "PLANNER_RESPONSE", "response": resp}),
+                    ]) + "\n",
+                    encoding="utf-8",
+                )
+                (ldir / "transcript_full.jsonl").write_text(
+                    json.dumps({
+                        "type": "USER_INPUT",
+                        "content": (
+                            "<USER_REQUEST>\n<t3_code_instructions>...</t3_code_instructions>\n\n"
+                            f"<user_request>{req}\n<assistant_citations>[{{\"id\":\"q1\"}}]</assistant_citations></user_request>"
+                            "<runtime_info>rt</runtime_info>\n</USER_REQUEST>\n"
+                            "<USER_SETTINGS_CHANGE>Model changed</USER_SETTINGS_CHANGE>"
+                        ),
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+
+            _write_headerless(
+                "conv-acp-match",
+                "You are in a side chat beside the main thread.\n\nMain thread activity:\n- cmd\n\nUser message:\nModern ACP headerless request",
+                "Modern ACP outcome",
+            )
+            _write_headerless("conv-acp-other", "Foreign ACP request", "Foreign outcome")
+            _write_headerless("conv-acp-subagent", "Child worker slice", "Child slice done")
+            _write_headerless("conv-empty-uris", "Unbound session", "Unbound outcome")
+
+            dg = build_session_digest(
+                workspace=repo,
+                host="antigravity",
+                days=30,
+                limit=10,
+                state_dir=root / "state",
+                antigravity_brain_dirs=[ag_brain],
+            )
+            self.assertEqual(1, dg["host_counts"]["antigravity"])
+            self.assertEqual("Modern ACP headerless request", dg["sessions"][0]["first_request"])
+            self.assertEqual(1, dg["filtered_subagents"])
+            self.assertEqual(1, dg["antigravity_workspace_unknown"])
+            self.assertNotIn("Foreign ACP request", json.dumps(dg))
+            self.assertNotIn("Unbound session", json.dumps(dg))
+
+            dg_sub = build_session_digest(
+                workspace=repo,
+                host="antigravity",
+                days=30,
+                limit=10,
+                include_subagents=True,
+                state_dir=root / "state",
+                antigravity_brain_dirs=[ag_brain],
+            )
+            self.assertEqual(2, dg_sub["host_counts"]["antigravity"])
+            self.assertEqual(0, dg_sub["filtered_subagents"])
+
 
 class SetupDoctorAndCliTests(unittest.TestCase):
     def test_single_source_skill_install_isolated_bs_entry_and_legacy_prune(self) -> None:

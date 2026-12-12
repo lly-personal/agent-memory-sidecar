@@ -67,7 +67,7 @@ agent-memory doctor [--state-dir <dir>]
 - **Codex**：扫描 `~/.codex/sessions`，将 Worktree `cwd` 归并回主仓；
 - **Pi**：先按工作区编码目录直滤 `~/.pi/agent/sessions`，再按时间取最近 `--limit` 条并沿最新叶节点 `parentId` 回溯活跃分支；
 - **Claude Code**：先按工作区编码目录直滤 `~/.claude/projects`；
-- **Antigravity**：优先读取 `instruction-sync.json` 中已登记宿主下的 `antigravity-acp/brain` 及本机 T3/CLI 脑目录，从 `transcript_full.jsonl` 提取 `<user_request>`、从 `tool_calls` 与头信息匹配工作区、从 `PLANNER_RESPONSE.response` 提取结论；
+- **Antigravity**：优先读取 `instruction-sync.json` 中已登记宿主下的 `antigravity-acp/brain` 及本机 T3/CLI 脑目录，从同级只读 `conversation_summaries.db`（`workspace_uris`）或日志头信息权威匹配工作区（绝不从 `read_file`/`tool_calls` 路径猜测归属）、从 `transcript_full.jsonl` 提取 `<user_request>`、从 `PLANNER_RESPONSE.response` 提取结论；
 - 统一剥离 `<t3_code_instructions>` 与技能引导模板噪音并脱敏凭据后输出；永不直连 T3 `statev2.sqlite`。
 
 ## 关键错误码
