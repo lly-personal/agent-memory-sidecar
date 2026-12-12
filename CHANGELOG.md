@@ -2,6 +2,11 @@
 
 All notable user-visible changes are recorded here. Starting in `v2.0.0`, this project ships two versioned components (`Core` and `Plugin`); retired `Bootstrap` and `Scout` remain on immutable `v0.8.0`.
 
+## 4.1.2 (2026-12-12)
+
+- **Authoritative Antigravity ACP `conversation_summaries.db` workspace & subagent recall + T3 side-chat unwrapping**: read sibling `conversation_summaries.db` (`workspace_uris`, `parent_conversation_id`, `nesting_depth`) read-only with symlink/reparse guards before scanning transcripts so modern Antigravity ACP/CLI sessions (which move workspace headers out of `USER_INPUT.content`) resolve authoritatively with zero cross-repo bleed and skip non-matching workspaces without disk transcript reads; unwrap nested `<USER_REQUEST>` / `<user_request>`, T3 side-chat preambles, `<assistant_citations>`, and `<USER_SETTINGS_CHANGE>` tags in `_clean_excerpt` (`digest.py`, `docs/specs/interface.md`, `tests/test_v4_core.py`).
+- Components: Core 4.1.2, Plugin 4.1.2.
+
 ## 4.1.1 (2026-12-11)
 
 - **Legacy bare Codex `AGENTS.md` wrapper stripping**: skip legacy Codex injected `# AGENTS.md instructions\n\n<INSTRUCTIONS>...` blocks (without `for <path>`) in `digest._is_injected_wrapper`, while keeping real user turns starting with `# AGENTS.md instructions\n...` that do not carry `<INSTRUCTIONS>` (`digest.py`, `tests/test_v4_core.py`).

@@ -10,7 +10,7 @@
         "source": "git-subdir",
         "url": "https://github.com/lly-personal/agent-memory-sidecar.git",
         "path": "./plugins/agent-memory-sidecar",
-        "ref": "v4.1.1"
+        "ref": "v4.1.2"
       },
       "policy": {
         "installation": "AVAILABLE",
