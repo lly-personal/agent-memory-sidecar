@@ -81,14 +81,21 @@ def _append_dedup(items: list[str], value: str) -> None:
 def _extract_session_friction(user_turns: list[str], assistant_turns: list[str]) -> dict[str, Any]:
     overfit = 0
     incantation = 0
+    opening_framing = 0
     multi_skill = 0
     stalls = 0
-    for u in user_turns:
+    for idx, u in enumerate(user_turns):
         low = u.lower()
-        if "过拟合" in u or "过度防御" in u or "overfit" in low or "over-defens" in low:
-            overfit += 1
-        if "第一性原理" in u or "消融原则" in u:
-            incantation += 1
+        has_overfit = "过拟合" in u or "过度防御" in u or "overfit" in low or "over-defens" in low
+        has_incantation = "第一性原理" in u or "消融原则" in u
+        if idx == 0:
+            if has_overfit or has_incantation:
+                opening_framing += 1
+        else:
+            if has_overfit:
+                overfit += 1
+            if has_incantation:
+                incantation += 1
         if len(SKILL_TAG_RE.findall(u)) >= 2:
             multi_skill += 1
         if u.strip() in ("？", "?", "？？", "??"):
@@ -104,6 +111,7 @@ def _extract_session_friction(user_turns: list[str], assistant_turns: list[str])
     return {
         "overfit_or_defense_warnings": overfit,
         "incantation_turns": incantation,
+        "opening_framing_turns": opening_framing,
         "multi_skill_tag_turns": multi_skill,
         "stall_pings": stalls,
         "temp_script_cleaned": temp_cleaned,
@@ -830,6 +838,7 @@ def build_session_digest(
     friction_signals = {
         "overfit_or_defense_warnings": 0,
         "incantation_turns": 0,
+        "opening_framing_turns": 0,
         "multi_skill_tag_turns": 0,
         "stall_pings": 0,
         "temp_script_cleanups": 0,
@@ -839,6 +848,7 @@ def build_session_digest(
         fr = s.pop("_friction", None) or {}
         friction_signals["overfit_or_defense_warnings"] += int(fr.get("overfit_or_defense_warnings", 0))
         friction_signals["incantation_turns"] += int(fr.get("incantation_turns", 0))
+        friction_signals["opening_framing_turns"] += int(fr.get("opening_framing_turns", 0))
         friction_signals["multi_skill_tag_turns"] += int(fr.get("multi_skill_tag_turns", 0))
         friction_signals["stall_pings"] += int(fr.get("stall_pings", 0))
         if fr.get("temp_script_cleaned"):

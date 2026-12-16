@@ -68,7 +68,17 @@ def _format_human(operation: str, data: dict[str, Any]) -> str:
         for s in data.get("sessions", []):
             lines.append(f"  [{s['host']}] {s['updated_at'][:16]} | {s['first_request'][:120]}")
         fr = data.get("friction_signals") or {}
-        if any(fr.get(k) for k in ("overfit_or_defense_warnings", "incantation_turns", "multi_skill_tag_turns", "stall_pings", "temp_script_cleanups")):
+        if any(
+            fr.get(k)
+            for k in (
+                "overfit_or_defense_warnings",
+                "incantation_turns",
+                "opening_framing_turns",
+                "multi_skill_tag_turns",
+                "stall_pings",
+                "temp_script_cleanups",
+            )
+        ):
             parts = [
                 f"overfit_warn={fr.get('overfit_or_defense_warnings', 0)}",
                 f"incantation={fr.get('incantation_turns', 0)}",
@@ -76,6 +86,8 @@ def _format_human(operation: str, data: dict[str, Any]) -> str:
                 f"stalls={fr.get('stall_pings', 0)}",
                 f"temp_script_cleanups={fr.get('temp_script_cleanups', 0)}",
             ]
+            if fr.get("opening_framing_turns"):
+                parts.append(f"opening_framing={fr.get('opening_framing_turns', 0)}")
             lines.append(f"  friction_signals: {', '.join(parts)}")
             if fr.get("cleaned_script_names"):
                 lines.append(f"  cleaned_scripts: {', '.join(fr['cleaned_script_names'])}")
