@@ -884,6 +884,28 @@ class SetupDoctorAndCliTests(unittest.TestCase):
             self.assertTrue(doc["healthy"])
             self.assertTrue(doc["skills"][0]["ok"])
 
+    def test_digest_separates_turn0_opening_framing_from_mid_session_friction(self) -> None:
+        from agent_memory_sidecar.digest import _extract_session_friction
+
+        opening_only = _extract_session_friction(
+            ["请按第一性原理与消融原则做深度评审，检查是否存在过拟合和过度防御"],
+            ["已完成评审。"],
+        )
+        self.assertEqual(0, opening_only["overfit_or_defense_warnings"])
+        self.assertEqual(0, opening_only["incantation_turns"])
+        self.assertEqual(1, opening_only["opening_framing_turns"])
+
+        mid_session = _extract_session_friction(
+            [
+                "帮我修这个接口",
+                "这里明显过度防御且过拟合了，回到第一性原理",
+            ],
+            ["已收敛。"],
+        )
+        self.assertEqual(1, mid_session["overfit_or_defense_warnings"])
+        self.assertEqual(1, mid_session["incantation_turns"])
+        self.assertEqual(0, mid_session["opening_framing_turns"])
+
     def test_cli_human_and_json_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

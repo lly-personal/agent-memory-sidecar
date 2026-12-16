@@ -2,6 +2,7 @@
 
 | Release lane | Core | Plugin | Bootstrap | Scout | Review Pack | Python |
 |---|---:|---:|---:|---:|---:|---|
+| v4.1.3 | 4.1.3 | 4.1.3 | retired | retired | retired | 3.11–3.13 |
 | v4.1.2 | 4.1.2 | 4.1.2 | retired | retired | retired | 3.11–3.13 |
 | v4.1.1 | 4.1.1 | 4.1.1 | retired | retired | retired | 3.11–3.13 |
 | v4.1.0 | 4.1.0 | 4.1.0 | retired | retired | retired | 3.11–3.13 |
