@@ -7,7 +7,7 @@
 - Status: archived (legacy snapshot; superseded — see banner above)
 - Owner layer: project_docs
 - Last verified: 2026-08-22
-- Evidence: [Core v1 contract](../specs/agent-memory-core-v1.md)、[ADR 0057](decisions/0057-agent-memory-core-v1.zh.md)、[ADR 0059](decisions/0059-bounded-behavior-set-evolution.zh.md)、[ADR 0076](decisions/0076-task-scoped-review-pack-delivery.zh.md)、[Public distribution v1](../specs/public-distribution-v1.md)、[Public authority cutover v1](../specs/public-authority-cutover-v1.md)
+- Evidence: [Core v1 contract](../specs/agent-memory-core-v1.md)、[ADR 0057](decisions/archive/0057-agent-memory-core-v1.zh.md)、[ADR 0059](decisions/archive/0059-bounded-behavior-set-evolution.zh.md)、[ADR 0076](decisions/archive/0076-task-scoped-review-pack-delivery.zh.md)、[Public distribution v1](../specs/public-distribution-v1.md)、[Public authority cutover v1](../specs/public-authority-cutover-v1.md)
 
 ## 所有权
 
@@ -81,7 +81,7 @@ canonical 源目录旁的 override 不代表宿主覆盖上下文；预演本身
 projected、budget 与超限标志。两种同时超限也保留完整测量；结构或目标阻断时 capacity 为 null，blocked 无 after hash。
 
 单条以 UTF-8 规范化 LF 渲染，不超过 1,024 字节；完整 managed block 以目标实际 LF／CRLF 渲染，不超过 8,192 字节。
-这两个值是可复审的工程预算，复审条件见 [ADR 0081](decisions/0081-capacity-preflight-and-owner-delivery.zh.md)。
+这两个值是可复审的工程预算，复审条件见 [ADR 0081](decisions/archive/0081-capacity-preflight-and-owner-delivery.zh.md)。
 超限整次拒绝且不消费授权；错误包含 `capacity_kind` 与同一完整 `capacity`。`rule list` 的 `targets` 返回 managed、
 budget、remaining、完整文档字节和规则数；8 KiB 不约束块外正文。
 

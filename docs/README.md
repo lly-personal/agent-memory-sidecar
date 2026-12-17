@@ -5,7 +5,7 @@
 - Applies when: 定位 Agent Memory v3.0 的当前规范、用户文档、实现契约或历史决策。
 - Avoid when: 小范围源码查找即可回答。
 - Last verified: 2026-12-04
-- Evidence: [L1](specs/axioms.md)、[L2](specs/topology.md)、[L3](specs/interface.md)、[ADR 0059](decisions/0059-bounded-behavior-set-evolution.zh.md)、[ADR 0072](decisions/0072-allowlisted-public-distribution-lane.zh.md)、[ADR 0073](decisions/0073-public-engineering-authority-cutover.zh.md)、[ADR 0077](decisions/0077-deterministic-release-promotion.zh.md)、[ADR 0081](decisions/0081-capacity-preflight-and-owner-delivery.zh.md)、[ADR 0085](decisions/0085-v2-ablation-and-core-convergence.zh.md)、[ADR 0086](decisions/0086-v3-four-host-isomorphic-convergence.zh.md)
+- Evidence: [L1](specs/axioms.md)、[L2](specs/topology.md)、[L3](specs/interface.md)、[ADR 0059](decisions/archive/0059-bounded-behavior-set-evolution.zh.md)、[ADR 0072](decisions/archive/0072-allowlisted-public-distribution-lane.zh.md)、[ADR 0073](decisions/archive/0073-public-engineering-authority-cutover.zh.md)、[ADR 0077](decisions/archive/0077-deterministic-release-promotion.zh.md)、[ADR 0081](decisions/archive/0081-capacity-preflight-and-owner-delivery.zh.md)、[ADR 0085](decisions/0085-v2-ablation-and-core-convergence.zh.md)、[ADR 0086](decisions/0086-v3-four-host-isomorphic-convergence.zh.md)
 
 ## 当前 v3.0 权威路径
 

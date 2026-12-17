@@ -8,7 +8,7 @@
   commit-bound source manifest，不保留浮动分支兜底
 - Amended by: [ADR 0073](0073-public-engineering-authority-cutover.zh.md)；私有工程源持续拥有研发权威只适用于首发候选期，
   首发验收和人工切换后由公开 `main` 唯一接管
-- Extends: [L1](../specs/axioms.md)、[L2](../specs/topology.md)、[L3](../specs/interface.md)、[公开分发契约](../../specs/public-distribution-v1.md)
+- Extends: [L1](../../specs/axioms.md)、[L2](../../specs/topology.md)、[L3](../../specs/interface.md)、[公开分发契约](../../../specs/public-distribution-v1.md)
 
 ## 问题
 

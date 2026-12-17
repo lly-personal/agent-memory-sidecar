@@ -4,7 +4,7 @@
 - Date: 2026-08-14
 - Owner layer: project_docs
 - Amends: ADR 0072 中“现有私有仓库继续作为工程源”的长期解释；该结论只适用于首次公开候选和首发资格阶段
-- Extends: [L1](../specs/axioms.md)、[L2](../specs/topology.md)、[L3](../specs/interface.md)、[公开分发契约](../../specs/public-distribution-v1.md)、[公开权威切换契约](../../specs/public-authority-cutover-v1.md)
+- Extends: [L1](../../specs/axioms.md)、[L2](../../specs/topology.md)、[L3](../../specs/interface.md)、[公开分发契约](../../../specs/public-distribution-v1.md)、[公开权威切换契约](../../../specs/public-authority-cutover-v1.md)
 
 ## 问题
 

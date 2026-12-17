@@ -5,7 +5,7 @@
 - Applies when: 设计、评审或变更 Agent Memory 的产品目标、行为权威、授权、隐私、证据或发布边界。
 - Avoid when: 只执行普通项目工作或不改变机制语义的机械修改。
 - Last verified: 2026-12-07
-- Evidence: [有界规则集演化 ADR](../decisions/0059-bounded-behavior-set-evolution.zh.md)、[v2.0 架构消融与收敛 ADR](../decisions/0085-v2-ablation-and-core-convergence.zh.md)、[v3.0 四宿主同构收敛 ADR](../decisions/0086-v3-four-host-isomorphic-convergence.zh.md)、[v4.0 深层消融与低阻收敛 ADR](../decisions/0087-v4-same-uid-ablation-and-low-friction-convergence.zh.md)
+- Evidence: [有界规则集演化 ADR](../decisions/archive/0059-bounded-behavior-set-evolution.zh.md)、[v2.0 架构消融与收敛 ADR](../decisions/0085-v2-ablation-and-core-convergence.zh.md)、[v3.0 四宿主同构收敛 ADR](../decisions/0086-v3-four-host-isomorphic-convergence.zh.md)、[v4.0 深层消融与低阻收敛 ADR](../decisions/0087-v4-same-uid-ablation-and-low-friction-convergence.zh.md)
 
 ## 产品定义
 

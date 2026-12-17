@@ -132,10 +132,10 @@ v0.5.4 从继续修复到交付收尾约 31.8 分钟，没有新增人工测试�
 
 - 出现自然使用的新证据时，先核对实际入口、版本、作用域及结果；只重开受影响的结论，从最先失败的消费步骤
   定位。必要回归补入现有安装入口测试和本 ADR，不创建第二套监测或治理机制，也不再次要求用户执行验收脚本。
-- 工作站更新沿用 [Bootstrap Anchor](../../plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/SKILL.md) 的发行解析、
+- 工作站更新沿用 [Bootstrap Anchor](../../../plugins/agent-memory-sidecar/skills/agent-memory-bootstrap-anchor/SKILL.md) 的发行解析、
   reconcile 和读回；需要消费端核验时遵循其刷新后新任务入口。各设备分别验证，不能从本机安装外推另一台设备。
-- Codex/Pi 的全局规范同步沿用 [完整文档同步契约](../../specs/global-instruction-sync-v1.md) 与
-  [兼容性边界](../../COMPATIBILITY.md)。Pi 指令同步不等于 Codex Hook/Scout 支持或实际采用，不复制跨端运行事件
+- Codex/Pi 的全局规范同步沿用 [完整文档同步契约](../../../specs/global-instruction-sync-v1.md) 与
+  [兼容性边界](../../../COMPATIBILITY.md)。Pi 指令同步不等于 Codex Hook/Scout 支持或实际采用，不复制跨端运行事件
   与凭证。文档收口不改变 v0.5.4 的发行身份，也不触发重复部署。
 
 ## Windows 消费者验收与接手（2026-11-02）
@@ -168,7 +168,7 @@ dry-run 为 `noop`，`verify-consumer` 返回 `ready`：6 个可见项目均已�
 
 ### 设计要求、真实触发与未完成项
 
-验收继续以 [L1 产品定义](../specs/axioms.md#产品定义) 和
+验收继续以 [L1 产品定义](../../specs/axioms.md#产品定义) 和
 [项目任务前门](0079-project-session-front-door-and-scout-terminal-contract.zh.md) 为准：稳定核心将用户一次明确授权的
 必要规则增量写入正确作用域的 `AGENTS.md`，后续任务采用，且可以查看、编辑和撤销；Hook、Store、安装回执和
 Git 提交都不能替代这些结果。Scout 另属只读复盘入口，用户在当前项目触发一次后，由宿主处理隔离，交付有具体
