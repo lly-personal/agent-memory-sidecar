@@ -16,10 +16,10 @@ Read in this order:
    failure and acceptance semantics.
 4. [Agent Memory Core v1](../../specs/agent-memory-core-v1.md) — detailed
    executable contract.
-5. [ADR 0057](../decisions/0057-agent-memory-core-v1.zh.md) — why the breaking
+5. [ADR 0057](../decisions/archive/0057-agent-memory-core-v1.zh.md) — why the breaking
    Core cutover was selected.
 6. [Public distribution v1](../../specs/public-distribution-v1.md) and
-   [ADR 0072](../decisions/0072-allowlisted-public-distribution-lane.zh.md) — allowlisted public export, immutable sources, and the optional private Owner boundary.
+   [ADR 0072](../decisions/archive/0072-allowlisted-public-distribution-lane.zh.md) — allowlisted public export, immutable sources, and the optional private Owner boundary.
 
 Root [`domain.md`](../../domain.md) owns shared vocabulary. Root `specs/` owns detailed contracts.
 `docs/decisions/` owns rationale. Tests own machine-verifiable acceptance.

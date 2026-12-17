@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-07-24
 - Owner layer: project_docs
-- Extends: [Core v1 ADR](0057-agent-memory-core-v1.zh.md)、[L2 Runtime 拓扑](../specs/topology.md)、[Core v1 契约](../../specs/agent-memory-core-v1.md)
+- Extends: [Core v1 ADR](0057-agent-memory-core-v1.zh.md)、[L2 Runtime 拓扑](../../specs/topology.md)、[Core v1 契约](../../../specs/agent-memory-core-v1.md)
 
 ## 背景
 

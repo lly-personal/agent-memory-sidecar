@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-08-21
-- 关联：[L1](../specs/axioms.md)、[L2](../specs/topology.md)、[L3](../specs/interface.md)、[Release Promotion v1](../../specs/release-promotion-v1.md)、[Public Authority Cutover](../../specs/public-authority-cutover-v1.md)
+- 关联：[L1](../../specs/axioms.md)、[L2](../../specs/topology.md)、[L3](../../specs/interface.md)、[Release Promotion v1](../../../specs/release-promotion-v1.md)、[Public Authority Cutover](../../../specs/public-authority-cutover-v1.md)
 
 ## 背景
 

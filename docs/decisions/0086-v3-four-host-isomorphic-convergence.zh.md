@@ -1,6 +1,6 @@
 # ADR 0086：v3.0 同权限状态机消融与四宿主同构收敛
 
-- 状态：Accepted（替代 [ADR 0083](0083-multihost-capability-ladder.zh.md) 的非 Codex L3 阻断条款，延续 [ADR 0085](0085-v2-ablation-and-core-convergence.zh.md)）
+- 状态：Accepted（替代 [ADR 0083](archive/0083-multihost-capability-ladder.zh.md) 的非 Codex L3 阻断条款，延续 [ADR 0085](0085-v2-ablation-and-core-convergence.zh.md)）
 - 日期：2026-12-04
 - 决策人：用户明确授权（路线 A：第一性原理消融与四端平权同构）
 
