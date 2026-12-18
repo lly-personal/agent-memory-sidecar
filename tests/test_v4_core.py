@@ -884,6 +884,36 @@ class SetupDoctorAndCliTests(unittest.TestCase):
             self.assertTrue(doc["healthy"])
             self.assertTrue(doc["skills"][0]["ok"])
 
+            # Receipt must include entry script and every copied runtime .py module, and doctor must catch tampering/deletion.
+            receipt_path = skills_root / "lly-memory" / "source.json"
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertIn("scripts/agent-memory.py", receipt["files"])
+            self.assertIn("scripts/agent_memory_sidecar/cli.py", receipt["files"])
+            self.assertIn("scripts/agent_memory_sidecar/rules.py", receipt["files"])
+
+            # Tamper runtime module -> doctor turns unhealthy with skill_hash_mismatch
+            cli_mod = skills_root / "lly-memory" / "scripts" / "agent_memory_sidecar" / "cli.py"
+            orig_cli = cli_mod.read_bytes()
+            cli_mod.write_bytes(orig_cli + b"\n# tampered\n")
+            doc_tampered = run_doctor(state_dir=state, skill_roots=[skills_root])
+            self.assertFalse(doc_tampered["healthy"])
+            self.assertFalse(doc_tampered["skills"][0]["ok"])
+            self.assertTrue(any(i["kind"] == "skill_hash_mismatch" for i in doc_tampered["issues"]))
+
+            # Delete runtime module -> doctor turns unhealthy with skill_file_missing
+            cli_mod.unlink()
+            doc_missing = run_doctor(state_dir=state, skill_roots=[skills_root])
+            self.assertFalse(doc_missing["healthy"])
+            self.assertTrue(any(i["kind"] == "skill_file_missing" for i in doc_missing["issues"]))
+
+            # Restore module & test backward-compat with older v4.1.3 receipt containing only SKILL.md
+            cli_mod.write_bytes(orig_cli)
+            legacy_receipt = dict(receipt, files={"SKILL.md": receipt["files"]["SKILL.md"]})
+            receipt_path.write_text(json.dumps(legacy_receipt), encoding="utf-8")
+            doc_legacy = run_doctor(state_dir=state, skill_roots=[skills_root])
+            self.assertTrue(doc_legacy["healthy"])
+            self.assertTrue(doc_legacy["skills"][0]["ok"])
+
     def test_digest_separates_turn0_opening_framing_from_mid_session_friction(self) -> None:
         from agent_memory_sidecar.digest import _extract_session_friction
 
