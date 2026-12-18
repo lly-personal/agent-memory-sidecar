@@ -89,13 +89,17 @@ def install_skill(*, root: Path, source_dir: Path | None = None) -> dict[str, An
         atomic_write_bytes(target_dir / "agents" / "openai.yaml", yaml_bytes, boundary=target_dir)
         file_hashes["agents/openai.yaml"] = sha256_bytes(yaml_bytes)
 
-    atomic_write_bytes(target_dir / "scripts" / "agent-memory.py", ENTRY_SCRIPT.encode("utf-8"), boundary=target_dir)
+    entry_bytes = ENTRY_SCRIPT.encode("utf-8")
+    atomic_write_bytes(target_dir / "scripts" / "agent-memory.py", entry_bytes, boundary=target_dir)
+    file_hashes["scripts/agent-memory.py"] = sha256_bytes(entry_bytes)
 
     # Copy current v4 core .py files (tiny stdlib-only package) and prune stale v3 .py files.
     expected_py: set[str] = set()
     for py_file in sorted(pkg_dir.glob("*.py")):
         expected_py.add(py_file.name)
-        atomic_write_bytes(runtime_pkg / py_file.name, py_file.read_bytes(), boundary=target_dir)
+        py_bytes = py_file.read_bytes()
+        atomic_write_bytes(runtime_pkg / py_file.name, py_bytes, boundary=target_dir)
+        file_hashes[f"scripts/agent_memory_sidecar/{py_file.name}"] = sha256_bytes(py_bytes)
     for existing in list(runtime_pkg.glob("*.py")):
         if existing.name not in expected_py and not is_symlink_or_reparse(existing):
             existing.unlink()
@@ -223,10 +227,33 @@ def run_doctor(
             try:
                 receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
                 ver = receipt.get("skill_version")
-                expected_sha = (receipt.get("files") or {}).get("SKILL.md")
-                if expected_sha and sha256_file(skill_md) != expected_sha:
+                tracked = receipt.get("files") or {}
+                if not isinstance(tracked, dict):
                     ok = False
-                    issues.append({"severity": "error", "kind": "skill_hash_mismatch", "path": str(skill_md)})
+                    issues.append({"severity": "error", "kind": "skill_receipt_corrupt", "path": str(receipt_path)})
+                else:
+                    sdir_res = sdir.resolve()
+                    for rel_path, expected_sha in sorted(tracked.items()):
+                        if not isinstance(rel_path, str) or not isinstance(expected_sha, str) or not rel_path:
+                            ok = False
+                            issues.append({"severity": "error", "kind": "skill_receipt_corrupt", "path": str(receipt_path)})
+                            continue
+                        candidate = sdir / rel_path
+                        try:
+                            cand_res = candidate.resolve()
+                            inside = cand_res.is_relative_to(sdir_res)
+                        except OSError:
+                            inside = False
+                        if not inside or is_symlink_or_reparse(candidate):
+                            ok = False
+                            issues.append({"severity": "error", "kind": "skill_unsafe_path", "path": str(candidate)})
+                            continue
+                        if not candidate.is_file():
+                            ok = False
+                            issues.append({"severity": "error", "kind": "skill_file_missing", "path": str(candidate)})
+                        elif sha256_file(candidate) != expected_sha:
+                            ok = False
+                            issues.append({"severity": "error", "kind": "skill_hash_mismatch", "path": str(candidate)})
             except (OSError, json.JSONDecodeError):
                 ok = False
                 issues.append({"severity": "error", "kind": "skill_receipt_corrupt", "path": str(receipt_path)})
